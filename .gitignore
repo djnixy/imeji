@@ -1,0 +1,32 @@
+.DS_Store
+.venv/
+__pycache__
+portal/node_modules/
+compose-dev.yaml
+compose-prod.yaml
+
+# Logs
+logs/
+*.log*
+
+# Android
+android/.idea/
+!android/.idea/gradle.xml
+!android/.idea/misc.xml
+!android/.idea/runConfigurations/
+!android/.idea/vcs.xml
+
+android/.gradle/
+android/build/
+android/local.properties
+
+android/captures/
+android/*.apk
+android/*.aab
+android/*.ap_
+android/*.dex
+android/*.iml
+
+android/.cxx/
+android/.externalNativeBuild/
+android/.kotlin/
