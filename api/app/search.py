@@ -15,9 +15,6 @@ def search():
     conn.row_factory = sqlite3.Row
     c = conn.cursor()
 
-    # ⚡ Bolt: Optimized search using FTS5 and fixed parameter binding mismatch.
-    # Expected impact: Reduces search latency from O(N) to O(log N) using the FTS5 index.
-    # Fixes a bug where 3 placeholders were used with only 1 parameter.
     c.execute("""
         SELECT m.id, m.filename, m.type, m.user_comment
         FROM media_fts f
