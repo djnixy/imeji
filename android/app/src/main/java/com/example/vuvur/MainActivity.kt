@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -43,6 +44,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp // ✅ Import for sp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -195,14 +197,29 @@ fun AppNavigation() {
                                 is GalleryUiState.Scanning -> state.activeApiAlias
                                 is GalleryUiState.Error -> state.activeApiAlias
                             }
-                            Text(
-                                text = "$currentTitle - $activeApiDisplay",
-                                fontSize = 18.sp
-                            )
+                            if (currentDestination?.route == Screen.Gallery.route) {
+                                Column {
+                                    Text(currentTitle, style = MaterialTheme.typography.titleMedium)
+                                    if (activeApiDisplay.isNotBlank()) {
+                                        Text(
+                                            text = activeApiDisplay,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = if (activeApiDisplay.isBlank()) currentTitle else "$currentTitle - $activeApiDisplay",
+                                    fontSize = 18.sp
+                                )
+                            }
                         },
                         navigationIcon = {
                             IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                                Icon(Icons.Default.Menu, contentDescription = "Open Menu")
+                                Icon(Icons.Default.Menu, contentDescription = "Open menu")
                             }
                         }
                     )

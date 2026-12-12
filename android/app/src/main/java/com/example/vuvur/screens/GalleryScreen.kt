@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,20 +27,20 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown // Icon for dropdown
 import androidx.compose.material.icons.filled.KeyboardArrowUp // Icon for dropdown
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sort
 // ✅ Use the correct M3 imports
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ElevatedButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -71,10 +70,13 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.vuvur.GalleryUiState
-import com.example.vuvur.GroupInfo
 import com.example.vuvur.MediaFile
 
-@OptIn(ExperimentalMaterial3Api::class) // Keep OptIn
+private val GalleryInset = 16.dp
+private val GalleryGap = 8.dp
+private val GalleryIconSize = 20.dp
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GalleryScreen(
     viewModel: MediaViewModel,
@@ -103,8 +105,8 @@ fun GalleryScreen(
     if (showDeleteDialog != null) {
         AlertDialog(
             onDismissRequest = { showDeleteDialog = null },
-            title = { Text("Delete File") },
-            text = { Text("Are you sure you want to move this file to the recycle bin?") },
+            title = { Text("Move to recycle bin?") },
+            text = { Text("This moves the file to the library’s recycle bin.") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -112,7 +114,7 @@ fun GalleryScreen(
                         showDeleteDialog = null
                     }
                 ) {
-                    Text("Confirm")
+                    Text("Move to bin")
                 }
             },
             dismissButton = {
@@ -136,13 +138,14 @@ fun GalleryScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .padding(horizontal = GalleryInset, vertical = 4.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        label = { Text("Search using tags") },
+                        label = { Text("Search tags") },
+                        shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.weight(1f),
                         singleLine = true,
                         leadingIcon = {
@@ -150,7 +153,11 @@ fun GalleryScreen(
                                 viewModel.applySearch(searchQuery)
                                 focusManager.clearFocus()
                             }) {
-                                Icon(Icons.Default.Search, contentDescription = "Search by tags")
+                                Icon(
+                                    Icons.Default.Search,
+                                    contentDescription = "Search tags",
+                                    modifier = Modifier.size(GalleryIconSize)
+                                )
                             }
                         },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -163,7 +170,11 @@ fun GalleryScreen(
                     )
 
                     IconButton(onClick = { sortMenuExpanded = true }) {
-                        Icon(Icons.Default.ArrowDropDown, contentDescription = "Sort Options")
+                        Icon(
+                            Icons.Default.Sort,
+                            contentDescription = "Sort media",
+                            modifier = Modifier.size(GalleryIconSize)
+                        )
                     }
                 }
 
@@ -192,8 +203,8 @@ fun GalleryScreen(
                 if (successState.groups.isNotEmpty()) {
                     LazyRow(
                         modifier = Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        contentPadding = PaddingValues(horizontal = GalleryInset, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(GalleryGap)
                     ) {
                         item {
                             QuickAccessButton(
@@ -208,7 +219,8 @@ fun GalleryScreen(
                         }
                         items(successState.groups, key = { it.groupTag }) { group ->
                             QuickAccessButton(
-                                text = "${group.groupTag} (${group.count})",
+                                text = group.groupTag,
+                                count = group.count,
                                 isSelected = successState.selectedGroupTag == group.groupTag,
                                 onClick = {
                                     println("!!! Clicked group button: ${group.groupTag}. Calling viewModel.applyGroupFilter...")
@@ -225,15 +237,15 @@ fun GalleryScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                            .padding(horizontal = GalleryInset, vertical = 4.dp),
                         contentAlignment = Alignment.CenterStart // Align dropdown button to the start
                     ) {
                         val buttonText = if (successState.isLoadingSubgroups) {
-                            "Loading Subfolders..."
+                            "Loading subfolders…"
                         } else if (successState.selectedSubgroupTag != null) {
                             successState.selectedSubgroupTag // Show selected subgroup
                         } else {
-                            "All '${successState.selectedGroupTag}'" // Show "All [Group]"
+                            "All in ${successState.selectedGroupTag}" // Show "All [Group]"
                         }
                         val dropdownIcon = if (subgroupMenuExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown
 
@@ -241,7 +253,8 @@ fun GalleryScreen(
                         OutlinedButton(
                             onClick = { if (!successState.isLoadingSubgroups) subgroupMenuExpanded = true },
                             enabled = !successState.isLoadingSubgroups && successState.subgroups.isNotEmpty(), // Disable if loading or no subgroups
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = GalleryInset, vertical = 8.dp),
                             modifier = Modifier.fillMaxWidth(0.6f) // Limit width of button
                         ) {
                             Text(
@@ -251,7 +264,7 @@ fun GalleryScreen(
                                 modifier = Modifier.weight(1f) // Allow text to take available space
                             )
                             Spacer(Modifier.width(8.dp)) // Space before icon
-                            Icon(dropdownIcon, contentDescription = "Select Subfolder")
+                            Icon(dropdownIcon, contentDescription = "Select subfolder", modifier = Modifier.size(GalleryIconSize))
                         }
 
                         // The Dropdown Menu itself
@@ -261,7 +274,7 @@ fun GalleryScreen(
                         ) {
                             // "All [Group]" item
                             DropdownMenuItem(
-                                text = { Text("All '${successState.selectedGroupTag}'") },
+                                text = { Text("All in ${successState.selectedGroupTag}") },
                                 onClick = {
                                     viewModel.applySubgroupFilter(null)
                                     subgroupMenuExpanded = false
@@ -299,9 +312,9 @@ fun GalleryScreen(
                                 modifier = Modifier.fillMaxSize().padding(16.dp)
                                     .verticalScroll(rememberScrollState())
                             ) {
-                                Text("No media found.")
+                                Text("No matching media", style = MaterialTheme.typography.titleMedium)
                                 Spacer(Modifier.height(8.dp))
-                                Text("(Pull down to refresh)")
+                                RefreshHint()
                             }
                         } else {
                             GalleryGrid(
@@ -329,9 +342,11 @@ fun GalleryScreen(
                             modifier = Modifier.fillMaxSize().padding(16.dp)
                                 .verticalScroll(rememberScrollState())
                         ) {
-                            Text("Failed to load: ${currentState.message}")
+                            Text("Couldn’t load media", style = MaterialTheme.typography.titleMedium)
                             Spacer(Modifier.height(8.dp))
-                            Text("(Pull down to refresh)")
+                            Text(currentState.message, textAlign = TextAlign.Center)
+                            Spacer(Modifier.height(8.dp))
+                            RefreshHint()
                         }
                     }
                     is GalleryUiState.Scanning -> {
@@ -341,7 +356,7 @@ fun GalleryScreen(
                             modifier = Modifier.fillMaxSize().padding(16.dp)
                                 .verticalScroll(rememberScrollState())
                         ) {
-                            Text("Scanning Library...", style = MaterialTheme.typography.headlineSmall)
+                            Text("Scanning library", style = MaterialTheme.typography.titleMedium)
                             Spacer(Modifier.height(8.dp))
                             Text(
                                 "Please wait, this may take a few minutes for a large collection.",
@@ -365,34 +380,47 @@ fun GalleryScreen(
     }
 }
 
-// QuickAccessButton Composable - No changes needed
 @Composable
-fun QuickAccessButton(
-    text: String,
-    isSelected: Boolean,
-    onClick: () -> Unit
-) {
-    val colors = if (isSelected) {
-        ButtonDefaults.elevatedButtonColors(
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary
-        )
-    } else {
-        ButtonDefaults.elevatedButtonColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-    ElevatedButton(
-        onClick = onClick,
-        shape = RoundedCornerShape(16.dp), // Pill shape
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), // Adjust padding
-        colors = colors
-    ) {
-        Text(text)
-    }
+private fun RefreshHint() {
+    Text(
+        "Pull down to refresh",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
 }
 
+@Composable
+private fun QuickAccessButton(
+    text: String,
+    isSelected: Boolean,
+    count: Int? = null,
+    onClick: () -> Unit
+) {
+    FilterChip(
+        selected = isSelected,
+        onClick = onClick,
+        shape = RoundedCornerShape(8.dp),
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+            selectedLabelColor = MaterialTheme.colorScheme.onSurface
+        ),
+        label = {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(GalleryGap),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(text, maxLines = 1)
+                if (count != null) {
+                    Text(
+                        text = count.toString(),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    )
+}
 
 // GalleryGrid Composable
 @Composable
@@ -408,11 +436,11 @@ fun GalleryGrid(
     val cacheMode by offlineViewModel.cacheModeFlow.collectAsState()
 
     LazyVerticalStaggeredGrid(
-        columns = StaggeredGridCells.Adaptive(150.dp),
+        columns = StaggeredGridCells.Adaptive(140.dp),
         modifier = Modifier.fillMaxSize(), // Grid fills its available space
-        contentPadding = PaddingValues(4.dp),
-        verticalItemSpacing = 4.dp,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        contentPadding = PaddingValues(horizontal = GalleryInset, vertical = GalleryGap),
+        verticalItemSpacing = GalleryGap,
+        horizontalArrangement = Arrangement.spacedBy(GalleryGap)
     ) {
         itemsIndexed(files, key = { _, file -> file.id }) { index, file ->
             if (index >= files.size - 10) {
@@ -478,15 +506,19 @@ fun MediaThumbnail(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(4.dp)
-                .size(24.dp)
-                .background(Color.Black.copy(alpha = 0.5f), shape = CircleShape)
+                .size(48.dp)
         ) {
-            Icon(
-                Icons.Default.Delete,
-                contentDescription = "Delete",
-                tint = Color.White,
-                modifier = Modifier.size(16.dp)
-            )
+            Box(
+                modifier = Modifier.size(28.dp).background(Color.Black.copy(alpha = 0.68f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.Delete,
+                    contentDescription = "Move to recycle bin",
+                    tint = Color.White,
+                    modifier = Modifier.size(GalleryIconSize)
+                )
+            }
         }
     }
 }
