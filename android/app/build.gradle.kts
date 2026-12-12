@@ -1,6 +1,6 @@
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
+
     alias(libs.plugins.kotlin.compose)
 }
 
@@ -51,25 +51,25 @@ android {
         targetCompatibility = JavaVersion.VERSION_21
     }
 
-    kotlinOptions {
-        jvmTarget = "21"
-    }
 
     buildFeatures {
         compose = true
     }
 
-    composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.1"
-    }
 
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
+}
 
-    buildTypes.all {
-        val buildType = this.name
-        setProperty("archivesBaseName", "vuvur-v${defaultConfig.versionName}-$buildType")
+androidComponents {
+    onVariants { variant ->
+        val variantSuffix = listOfNotNull(variant.flavorName, variant.buildType).joinToString("-")
+        variant.outputs.forEach { output ->
+            output.outputFileName.set(output.versionName.map { version ->
+                "vuvur-v$version-$variantSuffix.apk"
+            })
+        }
     }
 }
 

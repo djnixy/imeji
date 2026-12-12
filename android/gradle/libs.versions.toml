@@ -1,23 +1,23 @@
 [versions]
-agp = "8.13.1"
-kotlin = "2.2.21"
-composeBom = "2025.11.00"
+agp = "9.5.3"
+kotlin = "2.5.0"
+composeBom = "2026.06.01"
 
-coreKtx = "1.17.0"
-lifecycleRuntimeKtx = "2.9.4"
-activityCompose = "1.11.0"
-lifecycleViewmodelCompose = "2.9.4"
-navigationCompose = "2.9.6"
+coreKtx = "1.18.0"
+lifecycleRuntimeKtx = "2.10.0"
+activityCompose = "1.13.0"
+lifecycleViewmodelCompose = "2.10.0"
+navigationCompose = "2.9.8"
 
 materialIconsExtendedAndroid = "1.7.8"
 adaptiveLayout = "1.2.0"
 
-media3Exoplayer = "1.8.0"
-datastorePreferences = "1.1.7"
+media3Exoplayer = "1.11.1"
+datastorePreferences = "1.3.0"
 
 retrofit = "3.0.0"
 converterGson = "3.0.0"
-okhttp = "5.3.0"
+okhttp = "5.5.1"
 
 coil = "2.7.0"
 
@@ -74,5 +74,5 @@ androidx-espresso-core = { group = "androidx.test.espresso", name = "espresso-co
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
-kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
