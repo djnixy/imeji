@@ -27,11 +27,12 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown // Icon for dropdown
 import androidx.compose.material.icons.filled.KeyboardArrowUp // Icon for dropdown
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Sort
+
 // ✅ Use the correct M3 imports
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -171,7 +172,7 @@ fun GalleryScreen(
 
                     IconButton(onClick = { sortMenuExpanded = true }) {
                         Icon(
-                            Icons.Default.Sort,
+                            Icons.AutoMirrored.Filled.Sort,
                             contentDescription = "Sort media",
                             modifier = Modifier.size(GalleryIconSize)
                         )
