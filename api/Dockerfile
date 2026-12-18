@@ -1,30 +1,38 @@
-FROM python:3.15.0rc3-slim
+# ---- Build stage ----
+FROM golang:1.23-bookworm AS builder
 
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    gcc \
+    libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+
+COPY go.mod ./
+COPY . .
+
+# Generate go.sum and download dependencies
+RUN go mod tidy && go mod download
+
+# Build single unified binary with SQLite FTS5 enabled
+RUN CGO_ENABLED=1 go build -tags "fts5" -ldflags="-s -w" -o /out/imeji ./cmd/imeji
+
+# ---- Runtime stage ----
+FROM debian:bookworm-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
     ffmpeg \
     sqlite3 \
-    libsm6 \
-    libxext6 \
-    curl \
-    gcc \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-ENV PYTHONDONTWRITEBYTECODE 1
-ENV PYTHONUNBUFFERED 1
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY --from=builder /out/imeji /usr/local/bin/imeji
 
-# Cache buster to ensure changes to run.sh and other files are picked up
-ARG CACHEBUSTER=1
-
-COPY . .
-
-# Make the new startup script executable
-RUN chmod +x run.sh
+RUN mkdir -p /app/data/logs /app/data/thumbs
 
 EXPOSE 5000
 
-# Set the command to our new script
-CMD ["./run.sh"]
+CMD ["imeji"]

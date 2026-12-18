@@ -1,55 +1,82 @@
-import React, { createContext, useState, useContext } from 'react';
+import React, { createContext, useContext, useState, useCallback, useMemo } from 'react';
+import { getRuntimeDefaults } from '../lib/config';
 
-// Define the default settings for the frontend
-const defaultSettings = {
-  zoom_level: 2.5,
-  // You can add other frontend-specific settings here in the future
-};
+const STORAGE_KEY = 'imeji-settings';
 
-// Function to load settings from the browser's local storage
-const loadSettingsFromStorage = () => {
+function sanitizeSettings(raw, defaults) {
+  const zoomRaw = raw?.zoomLevel ?? raw?.zoom_level;
+  const batchRaw = raw?.galleryBatchSize;
+  const preloadRaw = raw?.randomPreloadCount;
+
+  const zoomLevel = Number.parseFloat(zoomRaw);
+  const galleryBatchSize = Number.parseInt(batchRaw, 10);
+  const randomPreloadCount = Number.parseInt(preloadRaw, 10);
+
+  return {
+    zoomLevel: Number.isFinite(zoomLevel) && zoomLevel >= 1.1 && zoomLevel <= 10 ? zoomLevel : defaults.zoomLevel,
+    galleryBatchSize:
+      Number.isFinite(galleryBatchSize) && galleryBatchSize >= 5 && galleryBatchSize <= 200
+        ? galleryBatchSize
+        : defaults.galleryBatchSize,
+    randomPreloadCount:
+      Number.isFinite(randomPreloadCount) && randomPreloadCount >= 1 && randomPreloadCount <= 20
+        ? randomPreloadCount
+        : defaults.randomPreloadCount,
+  };
+}
+
+function loadSettings(defaults) {
   try {
-    const storedSettings = localStorage.getItem('vuvur-settings');
-    // Merge stored settings with defaults to ensure all keys are present
-    return storedSettings ? { ...defaultSettings, ...JSON.parse(storedSettings) } : defaultSettings;
-  } catch (error) {
-    console.error("Failed to parse settings from local storage:", error);
-    return defaultSettings;
+    const stored = localStorage.getItem(STORAGE_KEY);
+    if (!stored) return defaults;
+    return sanitizeSettings(JSON.parse(stored), defaults);
+  } catch {
+    return defaults;
   }
-};
+}
 
-// Create the context
 const SettingsContext = createContext(null);
 
-// Create the provider component
-export const SettingsProvider = ({ children }) => {
-  const [settings, setSettings] = useState(loadSettingsFromStorage);
+export function SettingsProvider({ children }) {
+  const defaults = useMemo(() => getRuntimeDefaults(), []);
+  const [settings, setSettings] = useState(() => loadSettings(defaults));
 
-  // Function to save settings to state and local storage
-  const saveSettings = (newSettings) => {
-    try {
-      const settingsToSave = { ...settings, ...newSettings };
-      localStorage.setItem('vuvur-settings', JSON.stringify(settingsToSave));
-      setSettings(settingsToSave);
-    } catch (error) {
-      console.error("Failed to save settings to local storage:", error);
-    }
-  };
-
-  const value = { settings, saveSettings };
-
-  return (
-    <SettingsContext.Provider value={value}>
-      {children}
-    </SettingsContext.Provider>
+  const saveSettings = useCallback(
+    (partial) => {
+      setSettings((prev) => {
+        const next = sanitizeSettings({ ...prev, ...partial }, defaults);
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          // Ignore storage quota errors
+        }
+        return next;
+      });
+    },
+    [defaults]
   );
-};
 
-// Custom hook to easily consume the settings
-export const useSettings = () => {
-  const context = useContext(SettingsContext);
-  if (!context) {
+  const resetSettings = useCallback(() => {
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    setSettings(defaults);
+  }, [defaults]);
+
+  const value = useMemo(
+    () => ({ settings, defaults, saveSettings, resetSettings }),
+    [settings, defaults, saveSettings, resetSettings]
+  );
+
+  return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;
+}
+
+export function useSettings() {
+  const ctx = useContext(SettingsContext);
+  if (!ctx) {
     throw new Error('useSettings must be used within a SettingsProvider');
   }
-  return context;
-};
+  return ctx;
+}

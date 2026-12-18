@@ -25,7 +25,7 @@ export default [
     },
     rules: {
       ...js.configs.recommended.rules,
-      'no-unused-vars': ['warn', { varsIgnorePattern: 'React' }],
+      'no-unused-vars': ['warn', { varsIgnorePattern: 'React', argsIgnorePattern: '^_' }],
       ...react.configs.recommended.rules,
       ...react.configs['jsx-runtime'].rules,
       ...reactHooks.configs.recommended.rules,

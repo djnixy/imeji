@@ -1,70 +1,131 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useSettings } from '../contexts/SettingsContext';
+import { useToast } from '../contexts/ToastContext';
+import { api } from '../lib/api';
 
-function SettingsPage() {
-  const { settings, saveSettings } = useSettings();
-  const [localSettings, setLocalSettings] = useState(settings);
-  const [message, setMessage] = useState('');
+export default function SettingsPage() {
+  const { settings, defaults, saveSettings, resetSettings } = useSettings();
+  const { notify } = useToast();
+
+  const [form, setForm] = useState(settings);
   const [isCleaning, setIsCleaning] = useState(false);
 
-  const handleSettingChange = (key, value) => {
-    setLocalSettings(prev => ({ ...prev, [key]: value }));
+  useEffect(() => {
+    setForm(settings);
+  }, [settings]);
+
+  const handleField = (key, value) => {
+    setForm((prev) => ({ ...prev, [key]: value }));
   };
 
-  const handleSave = () => {
-    // Ensure zoom_level is saved as a number
-    const numericSettings = {
-      zoom_level: parseFloat(localSettings.zoom_level)
-    };
-    saveSettings(numericSettings);
-    setMessage('Settings saved!');
-    setTimeout(() => setMessage(''), 2000);
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    saveSettings(form);
+    notify('Settings saved');
+  };
+
+  const handleReset = () => {
+    resetSettings();
+    notify('Restored defaults');
   };
 
   const handleCleanup = async () => {
     setIsCleaning(true);
-    setMessage('Clearing all caches and triggering library re-scan...');
     try {
-      const response = await fetch('/api/cache/cleanup', { method: 'POST' });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Failed.');
-      setMessage(data.message);
-    } catch (error) {
-      setMessage(`Error: ${error.message}`);
+      const data = await api.cleanupCache();
+      notify(data?.message || 'Cache cleared and library re-scan started');
+    } catch (err) {
+      notify(err.message || 'Cache cleanup failed', 'error');
     } finally {
       setIsCleaning(false);
     }
   };
 
   return (
-    <div className="settings-page">
-      <h2>Settings</h2>
-      
-      <div className="settings-section">
-        <h3>View Settings</h3>
-        <div className="setting-option">
-          <label htmlFor="zoom-input">Viewer click-zoom level</label>
+    <div className="page-narrow">
+      <h1 className="page-heading">Settings</h1>
+      <p className="page-subtitle">
+        Preferences are stored locally in this browser and override container defaults.
+      </p>
+
+      <form className="settings-group" onSubmit={handleSubmit}>
+        <h2 className="settings-group-title">Viewer &amp; Gallery</h2>
+
+        <div className="setting-row">
+          <label htmlFor="zoom-input" className="setting-label">
+            <span>Click-zoom scale</span>
+            <small>Default {defaults.zoomLevel}x (range 1.1 – 10)</small>
+          </label>
           <input
-            type="number" id="zoom-input"
-            value={localSettings.zoom_level}
-            onChange={(e) => handleSettingChange('zoom_level', e.target.value)}
-            min="1.1" step="0.1"
+            id="zoom-input"
+            type="number"
+            className="setting-input"
+            min="1.1"
+            max="10"
+            step="0.1"
+            value={form.zoomLevel}
+            onChange={(e) => handleField('zoomLevel', e.target.value)}
           />
         </div>
-         <br/>
-        <button onClick={handleSave} className="cleanup-button">Save Settings</button>
-      </div>
-      
-      <div className="settings-section">
-        <h3>System Cache</h3>
-        <p>This will delete all cached media and the database. A new library scan will start automatically.</p>
-        <button onClick={handleCleanup} disabled={isCleaning} className="cleanup-button">
-          {isCleaning ? 'Cleaning...' : 'Clear Caches & Re-Scan'}
+
+        <div className="setting-row">
+          <label htmlFor="batch-input" className="setting-label">
+            <span>Gallery batch size</span>
+            <small>Items fetched per page (default {defaults.galleryBatchSize})</small>
+          </label>
+          <input
+            id="batch-input"
+            type="number"
+            className="setting-input"
+            min="5"
+            max="200"
+            step="5"
+            value={form.galleryBatchSize}
+            onChange={(e) => handleField('galleryBatchSize', e.target.value)}
+          />
+        </div>
+
+        <div className="setting-row">
+          <label htmlFor="preload-input" className="setting-label">
+            <span>Random preload count</span>
+            <small>Items queued ahead in Random scroller (default {defaults.randomPreloadCount})</small>
+          </label>
+          <input
+            id="preload-input"
+            type="number"
+            className="setting-input"
+            min="1"
+            max="20"
+            step="1"
+            value={form.randomPreloadCount}
+            onChange={(e) => handleField('randomPreloadCount', e.target.value)}
+          />
+        </div>
+
+        <div className="settings-actions">
+          <button type="submit" className="btn btn-primary">
+            Save
+          </button>
+          <button type="button" className="btn btn-ghost" onClick={handleReset}>
+            Reset defaults
+          </button>
+        </div>
+      </form>
+
+      <section className="settings-group">
+        <h2 className="settings-group-title">System Cache</h2>
+        <p className="settings-note">
+          Deletes cached thumbnails and resets the index database. A full library scan will begin automatically.
+        </p>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          onClick={handleCleanup}
+          disabled={isCleaning}
+        >
+          {isCleaning ? 'Clearing cache…' : 'Clear cache & re-scan'}
         </button>
-        {message && <p className="cleanup-message">{message}</p>}
-      </div>
+      </section>
     </div>
   );
 }
-
-export default SettingsPage;
