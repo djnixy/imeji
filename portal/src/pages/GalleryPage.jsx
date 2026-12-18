@@ -1,353 +1,406 @@
-// portal/src/pages/GalleryPage.jsx
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Gallery from '../components/Gallery';
 import Viewer from '../components/Viewer';
-import useDebounce from '../useDebounce';
 import ScanningDisplay from '../components/ScanningDisplay';
+import { SearchIcon, CloseIcon, RefreshIcon } from '../components/Icons';
+import useDebounce from '../hooks/useDebounce';
+import { useSettings } from '../contexts/SettingsContext';
+import { useToast } from '../contexts/ToastContext';
+import { api } from '../lib/api';
 
-function GalleryPage() {
-  const batchSize = parseInt(window.env?.GALLERY_BATCH_SIZE) || 20;
-  const zoomLevel = parseFloat(window.env?.ZOOM_LEVEL) || 2.5;
+const SORT_OPTIONS = [
+  { value: 'random', label: 'Random' },
+  { value: 'date_desc', label: 'Newest' },
+  { value: 'date_asc', label: 'Oldest' },
+  { value: 'file_asc', label: 'Name A–Z' },
+  { value: 'file_desc', label: 'Name Z–A' },
+];
 
-  // State for gallery data
-  const [files, setFiles] = useState([]);
-  const [initialIndex, setInitialIndex] = useState(null);
+export default function GalleryPage() {
+  const { settings } = useSettings();
+  const { notify } = useToast();
 
-  // State for controls and pagination
-  const [sortBy, setSortBy] = useState('random');
-  const [query, setQuery] = useState('');
-  const debouncedQuery = useDebounce(query, 500);
-  const [page, setPage] = useState(1);
-  const [hasMore, setHasMore] = useState(true);
-  const [isLoading, setIsLoading] = useState(false);
-  const [groups, setGroups] = useState([]); // Top-level groups
-  const [selectedGroup, setSelectedGroup] = useState(''); // Active top-level group
-  const [subgroups, setSubgroups] = useState([]); // Second-level subgroups
-  const [selectedSubgroup, setSelectedSubgroup] = useState(''); // Active subgroup
-  const [isLoadingSubgroups, setIsLoadingSubgroups] = useState(false);
-
-
-  // State for scan progress
   const [scanStatus, setScanStatus] = useState({
     scan_complete: false,
     progress: 0,
     total: 0,
   });
 
-  // Effect to poll for scan status
+  const [files, setFiles] = useState([]);
+  const [viewerIndex, setViewerIndex] = useState(null);
+
+  const [sortBy, setSortBy] = useState('random');
+  const [shuffleTick, setShuffleTick] = useState(0);
+  const [query, setQuery] = useState('');
+  const debouncedQuery = useDebounce(query, 350);
+
+  const [groups, setGroups] = useState([]);
+  const [selectedGroup, setSelectedGroup] = useState('');
+  const [subgroups, setSubgroups] = useState([]);
+  const [selectedSubgroup, setSelectedSubgroup] = useState('');
+  const [isLoadingSubgroups, setIsLoadingSubgroups] = useState(false);
+
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(true);
+  const [isLoading, setIsLoading] = useState(false);
+
+  const filterKey = `${sortBy}|${debouncedQuery}|${selectedGroup}|${selectedSubgroup}|${shuffleTick}`;
+  const prevFilterKeyRef = useRef(filterKey);
+
+  // Poll scan status using sequential timeout (prevents overlapping polls)
   useEffect(() => {
-    const checkScanStatus = async () => {
+    let active = true;
+    let timerId = null;
+    const controller = new AbortController();
+
+    const poll = async () => {
       try {
-        const response = await fetch('/api/scan/status');
-        if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
-        const data = await response.json();
+        const data = await api.getScanStatus(controller.signal);
+        if (!active) return;
         setScanStatus(data);
-        if (data.scan_complete) {
-          clearInterval(intervalId);
+        if (!data.scan_complete) {
+          timerId = setTimeout(poll, 2000);
         }
-      } catch (error) {
-        console.error("Failed to check scan status:", error);
-        // Assume scan complete on error to avoid blocking UI indefinitely
-        setScanStatus(prev => ({ ...prev, scan_complete: true }));
-        clearInterval(intervalId); // Stop polling on error
+      } catch (err) {
+        if (!active || err.name === 'AbortError') return;
+        setScanStatus((prev) => ({ ...prev, scan_complete: true }));
       }
     };
 
-    const intervalId = setInterval(checkScanStatus, 2000);
-    checkScanStatus(); // Initial check
+    poll();
 
-    return () => clearInterval(intervalId);
+    return () => {
+      active = false;
+      clearTimeout(timerId);
+      controller.abort();
+    };
   }, []);
 
-  // Effect to fetch top-level groups
+  // Load top-level groups once scan finishes
   useEffect(() => {
     if (!scanStatus.scan_complete) return;
-
-    const fetchGroups = async () => {
-      try {
-        const response = await fetch('/api/gallery/groups');
-        if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
-        const data = await response.json();
-        setGroups(data);
-      } catch (error) {
-        console.error("Failed to fetch groups:", error);
-      }
-    };
-    fetchGroups();
-  }, [scanStatus.scan_complete]);
-
-  // Effect to fetch subgroups when a top-level group is selected
-  useEffect(() => {
-    if (!selectedGroup) {
-      setSubgroups([]); // Clear subgroups if no group is selected
-      setSelectedSubgroup(''); // Clear subgroup selection
-      return;
-    }
-
-    const fetchSubgroups = async () => {
-      setIsLoadingSubgroups(true);
-      try {
-        const params = new URLSearchParams({ group: selectedGroup });
-        const response = await fetch(`/api/gallery/subgroups?${params.toString()}`);
-        if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
-        const data = await response.json();
-        setSubgroups(data);
-      } catch (error) {
-        console.error(`Failed to fetch subgroups for ${selectedGroup}:`, error);
-        setSubgroups([]); // Clear on error
-      } finally {
-        setIsLoadingSubgroups(false);
-      }
-    };
-    fetchSubgroups();
-  }, [selectedGroup]); // Re-run when selectedGroup changes
-
-
-  // Effect to fetch gallery data (now depends on subgroup too)
-  useEffect(() => {
-    if (!scanStatus.scan_complete) return;
-
     const controller = new AbortController();
-    setIsLoading(true);
-    const params = new URLSearchParams({
-      sort: sortBy,
-      q: debouncedQuery,
-      page: page,
-      limit: batchSize,
-      group: selectedGroup,
-      subgroup: selectedSubgroup
-    });
 
-    fetch(`/api/gallery?${params.toString()}`, { signal: controller.signal })
-      .then(res => {
-        if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
-        return res.json();
+    api
+      .getGroups(controller.signal)
+      .then((data) => {
+        if (Array.isArray(data)) setGroups(data);
       })
-      .then(data => {
-        if (data && data.items && Array.isArray(data.items)) {
-          setFiles(prev => (page === 1 ? data.items : [...prev, ...data.items]));
-          setHasMore(page < data.total_pages);
-        } else {
-          console.warn("Received unexpected data structure from /api/gallery:", data);
-          setFiles(prev => (page === 1 ? [] : prev));
-          setHasMore(false);
+      .catch((err) => {
+        if (err.name !== 'AbortError') {
+          notify('Failed to load groups', 'error');
         }
-        setIsLoading(false);
-      })
-      .catch((error) => {
-        if (error.name === 'AbortError') return; // Ignore cancelled requests
-        console.error("Failed to fetch gallery:", error);
-        setIsLoading(false);
       });
 
     return () => controller.abort();
-  }, [scanStatus.scan_complete, page, sortBy, debouncedQuery, batchSize, selectedGroup, selectedSubgroup]);
+  }, [scanStatus.scan_complete, notify]);
 
-  // Effect to reset gallery/pagination when filters change
+  // Load subgroups when a group is selected
   useEffect(() => {
-    setPage(1);
-    setFiles([]);
-  }, [sortBy, debouncedQuery, selectedGroup, selectedSubgroup]);
-
-  // Infinite scroll observer (no changes needed here)
-  const observer = useRef();
-  const lastImageElementRef = useCallback(node => {
-    // ... (observer logic remains the same) ...
-    if (isLoading) return;
-    if (observer.current) observer.current.disconnect();
-    observer.current = new IntersectionObserver(entries => {
-      if (entries[0].isIntersecting && hasMore) {
-        setPage(prevPage => prevPage + 1);
-      }
-    });
-    if (node) observer.current.observe(node);
-  }, [isLoading, hasMore]);
-
-
-  // --- Action Handlers ---
-  const handleLike = async (fileId) => {
-    try {
-      // Optimistically update the UI
-      setFiles(prevFiles =>
-        prevFiles.map(f =>
-          f.id === fileId ? { ...f, liked: f.liked ? 0 : 1 } : f
-        )
-      );
-
-      await fetch(`/api/toggle_like/${fileId}`, { method: 'POST' });
-    } catch (error) {
-      console.error("Failed to like file:", error);
-      // Revert the optimistic update on error
-      setFiles(prevFiles =>
-        prevFiles.map(f =>
-          f.id === fileId ? { ...f, liked: f.liked ? 0 : 1 } : f
-        )
-      );
-    }
-  };
-
-  const handleDelete = async (fileId) => {
-    // Confirmation dialog to prevent accidental deletions
-    if (!window.confirm('Move this file to recycle bin?')) {
+    if (!selectedGroup) {
+      setSubgroups([]);
+      setSelectedSubgroup('');
       return;
     }
 
-    try {
-      // Find the current file index for viewer navigation adjustment
-      const deletedIndex = files.findIndex(f => f.id === fileId);
+    const controller = new AbortController();
+    setIsLoadingSubgroups(true);
 
-      // Optimistically remove from UI
-      setFiles(prevFiles => prevFiles.filter(f => f.id !== fileId));
-
-      // Adjust viewer index if viewer is open
-      if (initialIndex !== null) {
-        if (files.length === 1) {
-          // Last image - close viewer
-          setInitialIndex(null);
-        } else if (deletedIndex === initialIndex) {
-          // Deleted current image - stay at same index (shows next image)
-          // No change needed as the next image will now be at this index
-        } else if (deletedIndex < initialIndex) {
-          // Deleted image before current - adjust index down
-          setInitialIndex(initialIndex - 1);
+    api
+      .getSubgroups(selectedGroup, controller.signal)
+      .then((data) => {
+        setSubgroups(Array.isArray(data) ? data : []);
+      })
+      .catch((err) => {
+        if (err.name !== 'AbortError') {
+          setSubgroups([]);
         }
-        // If deletedIndex > initialIndex, no adjustment needed
-      }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsLoadingSubgroups(false);
+        }
+      });
 
-      const response = await fetch(`/api/delete/${fileId}`, { method: 'POST' });
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.message || 'Failed to delete file.');
-      }
-    } catch (error) {
-      console.error("Failed to delete file:", error);
-      alert(`Error: ${error.message}`);
+    return () => controller.abort();
+  }, [selectedGroup]);
 
-      // Revert optimistic update on error - need to refetch
-      // For simplicity, we'll just reload the page or refetch data
-      window.location.reload();
+  // Fetch gallery items cleanly without stale-page race conditions
+  useEffect(() => {
+    if (!scanStatus.scan_complete) return;
+
+    if (prevFilterKeyRef.current !== filterKey) {
+      prevFilterKeyRef.current = filterKey;
+      if (page !== 1) {
+        setPage(1);
+        return;
+      }
     }
-  };
 
-  // Trigger loading more pages (used by Viewer when user scrolls near end)
+    const controller = new AbortController();
+    setIsLoading(true);
+
+    api
+      .getGallery(
+        {
+          sort: sortBy,
+          q: debouncedQuery,
+          page,
+          limit: settings.galleryBatchSize,
+          group: selectedGroup,
+          subgroup: selectedSubgroup,
+        },
+        controller.signal
+      )
+      .then((data) => {
+        const items = Array.isArray(data?.items) ? data.items : [];
+        setFiles((prev) => (page === 1 ? items : [...prev, ...items]));
+        setHasMore(page < (data?.total_pages || 0));
+      })
+      .catch((err) => {
+        if (err.name === 'AbortError') return;
+        notify(err.message || 'Failed to load gallery', 'error');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsLoading(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [
+    scanStatus.scan_complete,
+    filterKey,
+    page,
+    sortBy,
+    debouncedQuery,
+    selectedGroup,
+    selectedSubgroup,
+    settings.galleryBatchSize,
+    notify,
+  ]);
+
+  // Infinite scroll sentinel
+  const observerRef = useRef(null);
+  const lastItemRef = useCallback(
+    (node) => {
+      if (isLoading) return;
+      if (observerRef.current) observerRef.current.disconnect();
+      observerRef.current = new IntersectionObserver(
+        (entries) => {
+          if (entries[0]?.isIntersecting && hasMore) {
+            setPage((prev) => prev + 1);
+          }
+        },
+        { rootMargin: '400px' }
+      );
+      if (node) observerRef.current.observe(node);
+    },
+    [isLoading, hasMore]
+  );
+
   const loadMore = useCallback(() => {
     if (!isLoading && hasMore) {
-      setPage(prev => prev + 1);
+      setPage((prev) => prev + 1);
     }
   }, [isLoading, hasMore]);
 
-  const openViewer = (index) => setInitialIndex(index);
-  const closeViewer = () => setInitialIndex(null);
-
-  // --- Filter Selection Handlers ---
   const handleGroupSelect = (groupTag) => {
     setSelectedGroup(groupTag);
-    setSelectedSubgroup(''); // Reset subgroup when main group changes
+    setSelectedSubgroup('');
   };
 
-  const handleSubgroupSelect = (subgroupTag) => {
-    setSelectedSubgroup(subgroupTag);
-  };
+  const handleLike = useCallback(
+    async (fileId) => {
+      setFiles((prev) =>
+        prev.map((f) => (f.id === fileId ? { ...f, liked: f.liked ? 0 : 1 } : f))
+      );
+      try {
+        await api.toggleLike(fileId);
+      } catch (err) {
+        setFiles((prev) =>
+          prev.map((f) => (f.id === fileId ? { ...f, liked: f.liked ? 0 : 1 } : f))
+        );
+        notify(err.message || 'Failed to update like', 'error');
+      }
+    },
+    [notify]
+  );
 
+  const handleDelete = useCallback(
+    async (fileId) => {
+      const snapshotFiles = files;
+      const snapshotIndex = viewerIndex;
+      const nextFiles = files.filter((f) => f.id !== fileId);
 
-  // --- Render Logic ---
+      setFiles(nextFiles);
+
+      if (viewerIndex !== null) {
+        if (nextFiles.length === 0) {
+          setViewerIndex(null);
+        } else if (viewerIndex >= nextFiles.length) {
+          setViewerIndex(nextFiles.length - 1);
+        }
+      }
+
+      try {
+        await api.deleteFile(fileId);
+        notify('Moved to recycle bin');
+      } catch (err) {
+        setFiles(snapshotFiles);
+        setViewerIndex(snapshotIndex);
+        notify(err.message || 'Failed to delete file', 'error');
+      }
+    },
+    [files, viewerIndex, notify]
+  );
+
   if (!scanStatus.scan_complete) {
     return <ScanningDisplay progress={scanStatus.progress} total={scanStatus.total} />;
   }
 
   return (
     <>
-      {/* Search and Sort Bar (remains the same) */}
-      <div className="controls-bar settings">
-        {/* ... (input and select elements remain the same) ... */}
-        <input
-          type="text"
-          placeholder="Search filename or EXIF..."
-          className="filter-input"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <select className="sort-select" value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
-          <option value="random">Random</option>
-          <option value="date_desc">Date (Newest First)</option>
-          <option value="date_asc">Date (Oldest First)</option>
-          <option value="file_asc">Filename (A-Z)</option>
-          <option value="file_desc">Filename (Z-A)</option>
-        </select>
-      </div>
-
-      {/* Top-Level Group Buttons */}
-      {groups.length > 0 && (
-        <div className="quick-access-bar group-bar">
-          <button
-            className={`quick-access-button ${selectedGroup === '' ? 'active' : ''}`}
-            onClick={() => handleGroupSelect('')}
-          >
-            All
-          </button>
-          {groups.map(group => (
-            <button
-              key={group.group_tag}
-              className={`quick-access-button ${selectedGroup === group.group_tag ? 'active' : ''}`}
-              onClick={() => handleGroupSelect(group.group_tag)}
-            >
-              {group.group_tag} ({group.count})
-            </button>
-          ))}
-        </div>
-      )}
-
-      {/* Subgroup Buttons (only show if a group is selected and subgroups exist or are loading) */}
-      {(selectedGroup && (subgroups.length > 0 || isLoadingSubgroups)) && (
-        <div className="quick-access-bar subgroup-bar">
-          {isLoadingSubgroups ? (
-            <span className="loading-subgroups">Loading subfolders...</span>
-          ) : (
-            <>
+      <section className="gallery-toolbar" aria-label="Gallery filters">
+        <div className="toolbar-row">
+          <div className="search-field">
+            <span className="search-field-icon">
+              <SearchIcon size={14} />
+            </span>
+            <input
+              type="text"
+              className="search-input"
+              placeholder="Filter filename or EXIF…"
+              aria-label="Filter filename or EXIF"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            {query && (
               <button
-                className={`quick-access-button ${selectedSubgroup === '' ? 'active' : ''}`}
-                onClick={() => handleSubgroupSelect('')}
+                type="button"
+                className="search-clear-btn"
+                onClick={() => setQuery('')}
+                aria-label="Clear filter"
               >
-                All &apos;{selectedGroup}&apos;
+                <CloseIcon size={13} />
               </button>
-              {subgroups.map(subgroupName => (
-                <button
-                  key={subgroupName}
-                  className={`quick-access-button ${selectedSubgroup === subgroupName ? 'active' : ''}`}
-                  onClick={() => handleSubgroupSelect(subgroupName)}
-                >
-                  {subgroupName}
-                </button>
+            )}
+          </div>
+
+          <div className="toolbar-controls">
+            <select
+              className="sort-select"
+              aria-label="Sort media"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value)}
+            >
+              {SORT_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
               ))}
-            </>
-          )}
+            </select>
+
+            {sortBy === 'random' && (
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setShuffleTick((t) => t + 1)}
+                title="Reshuffle gallery"
+                aria-label="Reshuffle gallery"
+              >
+                <RefreshIcon size={15} />
+              </button>
+            )}
+          </div>
         </div>
-      )}
 
+        {groups.length > 0 && (
+          <div className="filter-rail" role="tablist" aria-label="Groups">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={selectedGroup === ''}
+              className={`filter-chip${selectedGroup === '' ? ' active' : ''}`}
+              onClick={() => handleGroupSelect('')}
+            >
+              All
+            </button>
+            {groups.map((group) => (
+              <button
+                key={group.group_tag}
+                type="button"
+                role="tab"
+                aria-selected={selectedGroup === group.group_tag}
+                className={`filter-chip${selectedGroup === group.group_tag ? ' active' : ''}`}
+                onClick={() => handleGroupSelect(group.group_tag)}
+              >
+                <span>{group.group_tag}</span>
+                <span className="filter-chip-count">{group.count}</span>
+              </button>
+            ))}
+          </div>
+        )}
 
-      {/* Gallery Grid */}
+        {selectedGroup && (isLoadingSubgroups || subgroups.length > 0) && (
+          <div className="filter-rail sub-rail" role="tablist" aria-label="Subgroups">
+            {isLoadingSubgroups ? (
+              <span className="filter-rail-status">Loading subfolders…</span>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={selectedSubgroup === ''}
+                  className={`filter-chip${selectedSubgroup === '' ? ' active' : ''}`}
+                  onClick={() => setSelectedSubgroup('')}
+                >
+                  All {selectedGroup}
+                </button>
+                {subgroups.map((sub) => (
+                  <button
+                    key={sub}
+                    type="button"
+                    role="tab"
+                    aria-selected={selectedSubgroup === sub}
+                    className={`filter-chip${selectedSubgroup === sub ? ' active' : ''}`}
+                    onClick={() => setSelectedSubgroup(sub)}
+                  >
+                    {sub}
+                  </button>
+                ))}
+              </>
+            )}
+          </div>
+        )}
+      </section>
+
       <Gallery
         files={files}
-        onImageClick={openViewer}
-        lastImageRef={lastImageElementRef}
+        onSelect={setViewerIndex}
+        lastItemRef={lastItemRef}
+        isLoading={isLoading}
       />
-      {/* Loading spinner for pagination */}
-      {isLoading && page > 1 && <div className="loading-spinner"></div>}
 
-      {/* Viewer Modal */}
-      {initialIndex !== null && files.length > 0 && (
+      {isLoading && (
+        <div className="gallery-footer-loader" aria-label="Loading media">
+          <div className="spinner" />
+        </div>
+      )}
+
+      {viewerIndex !== null && files.length > 0 && (
         <Viewer
           files={files}
-          initialIndex={initialIndex}
-          onClose={closeViewer}
+          activeIndex={viewerIndex}
+          onIndexChange={setViewerIndex}
+          onClose={() => setViewerIndex(null)}
           onLike={handleLike}
           onDelete={handleDelete}
-          zoomLevel={zoomLevel}
           onLoadMore={loadMore}
+          zoomLevel={settings.zoomLevel}
+          isLoadingMore={isLoading && page > 1}
         />
       )}
     </>
   );
 }
-
-export default GalleryPage;

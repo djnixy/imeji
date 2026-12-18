@@ -1,123 +1,121 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Link } from 'react-router-dom';
-import MediaSlide from '../components/MediaSlide';
+import { useNavigate } from 'react-router-dom';
+import Viewer from '../components/Viewer';
+import { useSettings } from '../contexts/SettingsContext';
+import { useToast } from '../contexts/ToastContext';
+import { api } from '../lib/api';
 
-function RandomPage({ preloadCount, zoomLevel }) { // Removed showFullSize
+export default function RandomPage() {
+  const navigate = useNavigate();
+  const { settings } = useSettings();
+  const { notify } = useToast();
+
   const [files, setFiles] = useState([]);
-  const [isLoading, setIsLoading] = useState(false);
-  const [currentIndex, setCurrentIndex] = useState(0);
-  const slideRefs = useRef([]);
-  const observer = useRef();
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [isLoading, setIsLoading] = useState(true);
+  const [hasInitialized, setHasInitialized] = useState(false);
 
-  const loadNextImages = useCallback(async (count) => {
-    if (isLoading) return;
-    setIsLoading(true);
-    try {
-      const response = await fetch(`/api/files/random?count=${count}`);
-      if (!response.ok) throw new Error('Network response was not ok');
-      const data = await response.json();
-      if (data.length > 0) {
-        setFiles(prevFiles => [...prevFiles, ...data]);
+  const fetchingRef = useRef(false);
+
+  const fetchBatch = useCallback(
+    async (count) => {
+      if (fetchingRef.current) return;
+      fetchingRef.current = true;
+      setIsLoading(true);
+      try {
+        const data = await api.getRandomFiles(count);
+        if (Array.isArray(data) && data.length > 0) {
+          setFiles((prev) => [...prev, ...data]);
+        }
+      } catch (err) {
+        notify(err.message || 'Failed to load random media', 'error');
+      } finally {
+        fetchingRef.current = false;
+        setIsLoading(false);
+        setHasInitialized(true);
       }
-    } catch (error) {
-      console.error("Failed to fetch random file:", error);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [isLoading]);
-  
-  const lastImageElementRef = useCallback(node => {
-    if (isLoading) return;
-    if (observer.current) observer.current.disconnect();
-    observer.current = new IntersectionObserver(entries => {
-      if (entries[0].isIntersecting) {
-        loadNextImages(preloadCount);
-      }
-    });
-    if (node) observer.current.observe(node);
-  }, [isLoading, loadNextImages, preloadCount]);
+    },
+    [notify]
+  );
 
   useEffect(() => {
-    document.body.classList.add('no-scroll');
-    loadNextImages(1 + preloadCount);
-    return () => {
-      document.body.classList.remove('no-scroll');
-    };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []); 
+    fetchBatch(1 + settings.randomPreloadCount);
+  }, [fetchBatch, settings.randomPreloadCount]);
 
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        setCurrentIndex(prevIndex => {
-          const nextIndex = Math.min(prevIndex + 1, files.length - 1);
-          if (slideRefs.current[nextIndex]) {
-            slideRefs.current[nextIndex].scrollIntoView({ behavior: 'smooth', block: 'start' });
-          }
-          // Preload when approaching the end
-          if (files.length - nextIndex < preloadCount + 1) {
-            loadNextImages(preloadCount);
-          }
-          return nextIndex;
-        });
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        setCurrentIndex(prevIndex => {
-          const nextIndex = Math.max(prevIndex - 1, 0);
-          if (slideRefs.current[nextIndex]) {
-            slideRefs.current[nextIndex].scrollIntoView({ behavior: 'smooth', block: 'start' });
-          }
-          return nextIndex;
-        });
+  const handleLoadMore = useCallback(() => {
+    fetchBatch(settings.randomPreloadCount);
+  }, [fetchBatch, settings.randomPreloadCount]);
+
+  const handleLike = useCallback(
+    async (fileId) => {
+      setFiles((prev) =>
+        prev.map((f) => (f.id === fileId ? { ...f, liked: f.liked ? 0 : 1 } : f))
+      );
+      try {
+        await api.toggleLike(fileId);
+      } catch (err) {
+        setFiles((prev) =>
+          prev.map((f) => (f.id === fileId ? { ...f, liked: f.liked ? 0 : 1 } : f))
+        );
+        notify(err.message || 'Failed to update like', 'error');
       }
-    };
+    },
+    [notify]
+  );
 
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [files.length, preloadCount, loadNextImages]);
+  const handleDelete = useCallback(
+    async (fileId) => {
+      const snapshot = files;
+      const nextFiles = files.filter((f) => f.id !== fileId);
+      setFiles(nextFiles);
+      if (activeIndex >= nextFiles.length && nextFiles.length > 0) {
+        setActiveIndex(nextFiles.length - 1);
+      }
 
+      try {
+        await api.deleteFile(fileId);
+        notify('Moved to recycle bin');
+        if (nextFiles.length <= 2) {
+          fetchBatch(settings.randomPreloadCount);
+        }
+      } catch (err) {
+        setFiles(snapshot);
+        notify(err.message || 'Failed to delete file', 'error');
+      }
+    },
+    [files, activeIndex, fetchBatch, settings.randomPreloadCount, notify]
+  );
 
-  if (files.length === 0 && isLoading) {
-    return <div className="loading-fullscreen">Loading...</div>;
+  if (!hasInitialized && isLoading) {
+    return (
+      <div className="fullscreen-status">
+        <div className="spinner spinner-light" />
+      </div>
+    );
   }
-  if (files.length === 0 && !isLoading) {
-    return <div className="loading-fullscreen">No media found.</div>;
+
+  if (files.length === 0) {
+    return (
+      <div className="fullscreen-status">
+        <p>No media available.</p>
+        <button type="button" className="btn btn-ghost" onClick={() => navigate('/')}>
+          Back to gallery
+        </button>
+      </div>
+    );
   }
 
   return (
-    <div className="viewer-overlay standalone-page fullscreen">
-      <Link to="/" className="close-button standalone-close-button" title="Back to Gallery">&times;</Link>
-      
-      {files.map((file, index) => {
-        const isLastElement = index === files.length - 1;
-        return (
-          <div
-            ref={el => {
-              slideRefs.current[index] = el;
-              if (isLastElement) {
-                lastImageElementRef(el);
-              }
-            }}
-            key={`${file.path}-${index}`}
-            className="viewer-slide"
-          >
-            <MediaSlide
-              file={file} 
-              index={index}
-              currentIndex={currentIndex}
-              showControls={false} 
-              // showFullSize prop removed
-              zoomLevel={zoomLevel}
-            />
-          </div>
-        );
-      })}
-      {isLoading && files.length > 0 && <div className="loading-spinner"></div>}
-    </div>
+    <Viewer
+      files={files}
+      activeIndex={activeIndex}
+      onIndexChange={setActiveIndex}
+      onClose={() => navigate('/')}
+      onLike={handleLike}
+      onDelete={handleDelete}
+      onLoadMore={handleLoadMore}
+      zoomLevel={settings.zoomLevel}
+      isLoadingMore={isLoading}
+    />
   );
 }
-
-export default RandomPage;

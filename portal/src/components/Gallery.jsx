@@ -1,60 +1,87 @@
 import React from 'react';
-import LazyImage from './LazyImage';
 import Masonry from 'react-masonry-css';
+import LazyImage from './LazyImage';
+import { PlayIcon, AudioIcon, HeartIcon } from './Icons';
+import { api } from '../lib/api';
 
-const Gallery = ({ files, onImageClick, lastImageRef }) => {
+const BREAKPOINTS = {
+  default: 5,
+  1440: 4,
+  1024: 3,
+  640: 2,
+};
 
-  if (!files || files.length === 0) {
-    return <p>No media found. Check your filters or wait for the scan to complete.</p>;
+export default function Gallery({ files, onSelect, lastItemRef, isLoading }) {
+  if (!files.length && !isLoading) {
+    return (
+      <div className="gallery-empty">
+        <p>No media matches the current filters.</p>
+      </div>
+    );
   }
-
-  const breakpointColumnsObj = {
-    default: 5,
-    1400: 4,
-    1024: 3,
-    768: 2
-  };
 
   return (
     <Masonry
-      breakpointCols={breakpointColumnsObj}
-      className="gallery-masonry-grid"
-      columnClassName="gallery-masonry-column"
+      breakpointCols={BREAKPOINTS}
+      className="gallery-masonry"
+      columnClassName="gallery-masonry-col"
     >
       {files.map((file, index) => {
-        const isLastElement = index === files.length - 1;
+        const isLast = index === files.length - 1;
+        const caption =
+          file.type === 'audio'
+            ? file.filename || 'Audio'
+            : file.width > 0 && file.height > 0
+              ? `${file.width} × ${file.height}`
+              : file.filename || file.type;
+
         return (
           <div
-            ref={isLastElement ? lastImageRef : null}
             key={file.id}
-            className="gallery-item"
-            onClick={() => onImageClick(index)}
+            ref={isLast ? lastItemRef : null}
+            className="gallery-tile"
+            onClick={() => onSelect(index)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                onImageClick(index);
+                onSelect(index);
               }
             }}
             tabIndex={0}
             role="button"
-            aria-label={`View ${file.type}${file.filename ? `: ${file.filename}` : ''}`}
+            aria-label={`Open ${file.type}${file.filename ? `: ${file.filename}` : ''}`}
           >
             <LazyImage
-              src={`/api/thumbnails/${file.id}`}
-              alt={file.path}
+              src={api.thumbnailUrl(file.id)}
+              alt={file.filename || file.path || ''}
               width={file.width}
               height={file.height}
             />
-            {file.type === 'video' && <div className="media-type-overlay">▶</div>}
-            {file.type === 'audio' && <div className="media-type-overlay">🎵</div>}
-            <div className="image-dimension-overlay">
-              {file.type === 'audio' ? file.filename : (file.width > 0 ? `${file.width} x ${file.height}` : 'Video')}
-            </div>
+
+            {(file.type === 'video' || file.type === 'audio' || Boolean(file.liked)) && (
+              <div className="tile-badge-top">
+                {Boolean(file.liked) && (
+                  <span className="tile-like-dot" aria-label="Liked">
+                    <HeartIcon liked size={11} />
+                  </span>
+                )}
+                {file.type === 'video' && (
+                  <span className="tile-media-pill" aria-label="Video">
+                    <PlayIcon size={10} />
+                  </span>
+                )}
+                {file.type === 'audio' && (
+                  <span className="tile-media-pill" aria-label="Audio">
+                    <AudioIcon size={11} />
+                  </span>
+                )}
+              </div>
+            )}
+
+            <div className="tile-caption">{caption}</div>
           </div>
         );
       })}
     </Masonry>
   );
-};
-
-export default Gallery;
+}

@@ -1,46 +1,41 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
-function SearchPage() {
+export default function SearchPage() {
   const [query, setQuery] = useState('');
   const navigate = useNavigate();
 
-  const handleSearch = () => {
-    navigate(`/random-result?q=${encodeURIComponent(query)}`);
-  };
-
-  const handleKeyPress = (e) => {
-    if (e.key === 'Enter') {
-      handleSearch();
-    }
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    navigate(`/random-result?q=${encodeURIComponent(query.trim())}`);
   };
 
   return (
-    <div className="search-page-container">
-      <h2>Random Search</h2>
-      <p>Find a single random media file where the filename or EXIF data matches your query.</p>
-      <div className="search-controls">
-        <label htmlFor="search-input" className="visually-hidden">Search filename or EXIF</label>
+    <div className="page-narrow search-page">
+      <h1 className="page-heading">Random Search</h1>
+      <p className="page-subtitle">
+        Surface a single random item matching a filename or EXIF metadata query.
+      </p>
+
+      <form className="search-form" onSubmit={handleSubmit}>
+        <label htmlFor="random-search-input" className="sr-only">
+          Search filename or EXIF
+        </label>
         <input
-          id="search-input"
+          id="random-search-input"
           type="text"
-          className="filter-input"
-          placeholder="e.g., 'artist_name' or 'landscape'..."
+          className="search-form-input"
+          placeholder="Artist, tag, or filename…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={handleKeyPress}
+          autoFocus
         />
-        <button
-          onClick={handleSearch}
-          className="shuffle-button"
-          aria-label="Find random media"
-        >
-          Find Random Media
+        <button type="submit" className="btn btn-primary">
+          Find Random
         </button>
-      </div>
-      <p className="search-tip">Leave blank and click to browse all random media.</p>
+      </form>
+
+      <p className="search-hint">Leave blank to pick randomly from the entire library.</p>
     </div>
   );
 }
-
-export default SearchPage;

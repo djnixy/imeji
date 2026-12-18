@@ -1,136 +1,305 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import MediaSlide from './MediaSlide';
+import ExifPanel from './ExifPanel';
+import ConfirmDialog from './ConfirmDialog';
+import {
+  InfoIcon,
+  HeartIcon,
+  TrashIcon,
+  CloseIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+} from './Icons';
+import { api } from '../lib/api';
 
-const Viewer = ({ files, initialIndex, onClose, onLike, onDelete, zoomLevel, onLoadMore }) => {
-  const [currentIndex, setCurrentIndex] = useState(initialIndex);
+const HUD_TIMEOUT_MS = 2800;
+const WHEEL_COOLDOWN_MS = 320;
+const SWIPE_THRESHOLD_PX = 48;
+
+export default function Viewer({
+  files,
+  activeIndex,
+  onIndexChange,
+  onClose,
+  onLike,
+  onDelete,
+  onLoadMore,
+  zoomLevel = 2.5,
+  isLoadingMore = false,
+  extraAction = null,
+}) {
+  const [showExif, setShowExif] = useState(false);
+  const [hudVisible, setHudVisible] = useState(true);
+  const [isZoomed, setIsZoomed] = useState(false);
+  const [pendingDeleteId, setPendingDeleteId] = useState(null);
+
+  const hudTimerRef = useRef(null);
+  const wheelLockedRef = useRef(false);
+  const touchStartRef = useRef({ x: 0, y: 0 });
+
+  const total = files.length;
+  const safeIndex = total > 0 ? Math.min(Math.max(activeIndex, 0), total - 1) : 0;
+  const currentFile = files[safeIndex] || null;
+  const canPrev = safeIndex > 0;
+  const canNext = safeIndex < total - 1;
+
+  const goPrev = useCallback(() => {
+    if (safeIndex > 0) onIndexChange(safeIndex - 1);
+  }, [safeIndex, onIndexChange]);
+
+  const goNext = useCallback(() => {
+    if (safeIndex < total - 1) onIndexChange(safeIndex + 1);
+  }, [safeIndex, total, onIndexChange]);
+
+  const revealHud = useCallback(() => {
+    setHudVisible(true);
+    clearTimeout(hudTimerRef.current);
+    if (!showExif) {
+      hudTimerRef.current = setTimeout(() => setHudVisible(false), HUD_TIMEOUT_MS);
+    }
+  }, [showExif]);
+
+  // Lock background scroll while viewer is open
+  useEffect(() => {
+    document.body.classList.add('no-scroll');
+    return () => document.body.classList.remove('no-scroll');
+  }, []);
+
+  // Auto-hide HUD timer
+  useEffect(() => {
+    revealHud();
+    return () => clearTimeout(hudTimerRef.current);
+  }, [revealHud, safeIndex]);
+
+  // Close EXIF when navigating to non-image
+  useEffect(() => {
+    if (currentFile && currentFile.type !== 'image') {
+      setShowExif(false);
+    }
+  }, [currentFile]);
 
   // Preload adjacent images
   useEffect(() => {
-    const nextIndex = Math.min(currentIndex + 1, files.length - 1);
-    const prevIndex = Math.max(currentIndex - 1, 0);
-    
-    // Simple image preloader
-    const preload = (index) => {
-      if (files[index] && files[index].type === 'image') {
+    const candidates = [safeIndex - 1, safeIndex + 1, safeIndex + 2];
+    candidates.forEach((idx) => {
+      const item = files[idx];
+      if (item && item.type === 'image') {
         const img = new Image();
-        img.src = `/api/stream/${files[index].id}`;
+        img.src = api.streamUrl(item.id);
       }
-    };
-    
-    preload(nextIndex);
-    preload(prevIndex);
-  }, [currentIndex, files]);
+    });
+  }, [safeIndex, files]);
 
-  // Trigger loading more data when viewer approaches end of files
+  // Request additional items near end
   useEffect(() => {
-    if (onLoadMore && currentIndex >= files.length - 5) {
+    if (onLoadMore && total > 0 && safeIndex >= total - 4) {
       onLoadMore();
     }
-  }, [currentIndex, files.length, onLoadMore]);
+  }, [safeIndex, total, onLoadMore]);
 
-  // Effect to handle keyboard shortcuts
+  // Keyboard navigation & shortcuts
   useEffect(() => {
-    const handleKeyDown = (e) => {
+    if (pendingDeleteId !== null) return;
+
+    const onKeyDown = (e) => {
       if (e.key === 'Escape') {
-        onClose();
+        if (showExif) {
+          setShowExif(false);
+        } else {
+          onClose();
+        }
         return;
       }
-      
-      // Navigation
-      if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
-        e.preventDefault();
-        setCurrentIndex(prev => Math.min(prev + 1, files.length - 1));
-      } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
-        e.preventDefault();
-        setCurrentIndex(prev => Math.max(prev - 1, 0));
-      }
 
-      // Actions
-      if (e.key === 'd' || e.key === 'D') {
-         if (onDelete && files && files.length > currentIndex && currentIndex >= 0) {
-             onDelete(files[currentIndex].id);
-         }
-      }
-      if (e.key === 'l' || e.key === 'L') {
-        if (onLike && files && files.length > currentIndex && currentIndex >= 0) {
-            onLike(files[currentIndex].id);
-        }
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        goNext();
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        goPrev();
+      } else if ((e.key === 'i' || e.key === 'I') && currentFile?.type === 'image') {
+        setShowExif((prev) => !prev);
+      } else if ((e.key === 'l' || e.key === 'L') && currentFile && onLike) {
+        onLike(currentFile.id);
+      } else if ((e.key === 'd' || e.key === 'D') && currentFile && onDelete) {
+        setPendingDeleteId(currentFile.id);
       }
     };
 
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose, onDelete, onLike, files, currentIndex]); 
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pendingDeleteId, showExif, onClose, goNext, goPrev, currentFile, onLike, onDelete]);
 
-  // Touch handling for swiping
-  const touchStartY = useRef(0);
-  
-  const handleTouchStart = (e) => {
-    touchStartY.current = e.touches[0].clientY;
-  };
-  
-  const handleTouchEnd = (e) => {
-    const touchEndY = e.changedTouches[0].clientY;
-    const diff = touchStartY.current - touchEndY;
-    
-    // Swipe up -> next image
-    if (diff > 50) {
-      setCurrentIndex(prev => Math.min(prev + 1, files.length - 1));
-    } 
-    // Swipe down -> prev image
-    else if (diff < -50) {
-      setCurrentIndex(prev => Math.max(prev - 1, 0));
-    }
-  };
-
-  // Mouse wheel handling
-  const isWheeling = useRef(false);
   const handleWheel = (e) => {
-    if (isWheeling.current) return;
-    
-    // Only trigger on significant scroll delta
-    if (Math.abs(e.deltaY) > 20) {
-      isWheeling.current = true;
-      if (e.deltaY > 0) {
-        setCurrentIndex(prev => Math.min(prev + 1, files.length - 1));
-      } else {
-        setCurrentIndex(prev => Math.max(prev - 1, 0));
-      }
-      
-      // Cooldown to prevent trackpad hyper-scrolling
-      setTimeout(() => {
-        isWheeling.current = false;
-      }, 500); 
+    if (isZoomed || showExif || wheelLockedRef.current) return;
+    if (Math.abs(e.deltaY) < 18) return;
+
+    wheelLockedRef.current = true;
+    if (e.deltaY > 0) goNext();
+    else goPrev();
+
+    setTimeout(() => {
+      wheelLockedRef.current = false;
+    }, WHEEL_COOLDOWN_MS);
+  };
+
+  const handleTouchStart = (e) => {
+    revealHud();
+    if (isZoomed || e.touches.length !== 1) return;
+    touchStartRef.current = {
+      x: e.touches[0].clientX,
+      y: e.touches[0].clientY,
+    };
+  };
+
+  const handleTouchEnd = (e) => {
+    if (isZoomed || e.changedTouches.length !== 1) return;
+    const dx = touchStartRef.current.x - e.changedTouches[0].clientX;
+    const dy = touchStartRef.current.y - e.changedTouches[0].clientY;
+
+    if (Math.abs(dy) >= Math.abs(dx) && Math.abs(dy) > SWIPE_THRESHOLD_PX) {
+      if (dy > 0) goNext();
+      else goPrev();
+    } else if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > SWIPE_THRESHOLD_PX) {
+      if (dx > 0) goNext();
+      else goPrev();
     }
   };
 
-  if (!files || files.length === 0) return null;
+  const confirmDelete = () => {
+    if (pendingDeleteId !== null && onDelete) {
+      onDelete(pendingDeleteId);
+    }
+    setPendingDeleteId(null);
+  };
 
-  const currentFile = files[currentIndex];
+  if (!currentFile) return null;
 
   return (
-    <div 
-      className="viewer-overlay" 
-      style={{ overflow: 'hidden' }} // Force disable all native scrolling
+    <div
+      className="viewer-root"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Media viewer"
+      onMouseMove={revealHud}
+      onWheel={handleWheel}
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
-      onWheel={handleWheel}
     >
-      <div style={{ height: '100vh', width: '100%', position: 'relative' }}>
+      <div className="viewer-stage">
         <MediaSlide
-          key={currentFile.id || currentIndex} // Force re-render on change
+          key={`${currentFile.id}-${safeIndex}`}
           file={currentFile}
-          index={currentIndex}
-          currentIndex={currentIndex}
-          onLike={() => onLike(currentFile.id)}
-          onDelete={() => onDelete(currentFile.id)} 
-          onClose={onClose} 
-          showControls={true}
-          zoomLevel={zoomLevel || 2.5}
+          zoomLevel={zoomLevel}
+          onZoomChange={setIsZoomed}
         />
       </div>
+
+      {/* Top HUD Bar */}
+      <div className={`viewer-topbar viewer-hud${!hudVisible && !showExif ? ' is-hidden' : ''}`}>
+        <div className="viewer-meta">
+          {total > 1 && (
+            <span className="viewer-counter">
+              {safeIndex + 1} / {total}
+            </span>
+          )}
+          <span className="viewer-filename">{currentFile.filename || currentFile.path}</span>
+        </div>
+
+        <div className="viewer-actions">
+          {extraAction}
+
+          {currentFile.type === 'image' && (
+            <button
+              type="button"
+              className={`viewer-btn${showExif ? ' is-active' : ''}`}
+              onClick={() => setShowExif((prev) => !prev)}
+              title="Metadata (i)"
+              aria-label="Toggle metadata"
+            >
+              <InfoIcon size={17} />
+            </button>
+          )}
+
+          {onLike && (
+            <button
+              type="button"
+              className={`viewer-btn${currentFile.liked ? ' is-liked' : ''}`}
+              onClick={() => onLike(currentFile.id)}
+              title={currentFile.liked ? 'Unlike (l)' : 'Like (l)'}
+              aria-label={currentFile.liked ? 'Unlike' : 'Like'}
+            >
+              <HeartIcon liked={Boolean(currentFile.liked)} size={17} />
+            </button>
+          )}
+
+          {onDelete && (
+            <button
+              type="button"
+              className="viewer-btn is-danger"
+              onClick={() => setPendingDeleteId(currentFile.id)}
+              title="Delete (d)"
+              aria-label="Delete"
+            >
+              <TrashIcon size={17} />
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="viewer-btn"
+            onClick={onClose}
+            title="Close (Esc)"
+            aria-label="Close viewer"
+          >
+            <CloseIcon size={18} />
+          </button>
+        </div>
+      </div>
+
+      {/* Prev / Next Controls */}
+      {total > 1 && (
+        <>
+          <button
+            type="button"
+            className={`viewer-nav-btn prev viewer-hud${!hudVisible ? ' is-hidden' : ''}`}
+            onClick={goPrev}
+            disabled={!canPrev}
+            aria-label="Previous media"
+          >
+            <ChevronLeftIcon size={22} />
+          </button>
+          <button
+            type="button"
+            className={`viewer-nav-btn next viewer-hud${!hudVisible ? ' is-hidden' : ''}`}
+            onClick={goNext}
+            disabled={!canNext}
+            aria-label="Next media"
+          >
+            <ChevronRightIcon size={22} />
+          </button>
+        </>
+      )}
+
+      {isLoadingMore && (
+        <div className="viewer-bottom-spinner" aria-label="Loading more">
+          <div className="spinner spinner-light" />
+        </div>
+      )}
+
+      {showExif && currentFile.type === 'image' && (
+        <ExifPanel exif={currentFile.exif} onClose={() => setShowExif(false)} />
+      )}
+
+      <ConfirmDialog
+        open={pendingDeleteId !== null}
+        title="Move to recycle bin?"
+        message="This file will be moved out of your active library into the recycle bin."
+        confirmLabel="Delete"
+        destructive
+        onConfirm={confirmDelete}
+        onCancel={() => setPendingDeleteId(null)}
+      />
     </div>
   );
-};
-
-export default Viewer;
+}
