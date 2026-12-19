@@ -19,6 +19,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Vuvur"
+rootProject.name = "imeji"
 include(":app")
- 
+
+
