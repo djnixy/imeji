@@ -19,3 +19,12 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Keep Gson-serialized API and offline data models when R8 minification is enabled
+-keep class com.example.imeji.MediaFile { *; }
+-keep class com.example.imeji.PaginatedFileResponse { *; }
+-keep class com.example.imeji.GroupInfo { *; }
+-keep class com.example.imeji.ScanStatusResponse { *; }
+-keep class com.example.imeji.CleanupResponse { *; }
+-keep class com.example.imeji.DeleteResponse { *; }
+-keep class com.example.imeji.data.OfflineMediaItem { *; }

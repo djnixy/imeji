@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-    namespace = "com.example.vuvur"
+    namespace = "com.example.imeji"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.example.vuvur"
+        applicationId = "com.example.imeji"
         minSdk = 33
         targetSdk = 36
         versionCode = if (project.hasProperty("versionCode")) {
@@ -28,17 +28,18 @@ android {
         create("dev") {
             dimension = "environment"
             applicationIdSuffix = ".dev"
-            manifestPlaceholders["appName"] = "Vuvur Dev"
+            manifestPlaceholders["appName"] = "imeji Dev"
         }
         create("prod") {
             dimension = "environment"
-            manifestPlaceholders["appName"] = "Vuvur"
+            manifestPlaceholders["appName"] = "imeji"
         }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -69,7 +70,7 @@ android {
 
     buildTypes.all {
         val buildType = this.name
-        setProperty("archivesBaseName", "vuvur-v${defaultConfig.versionName}-$buildType")
+        setProperty("archivesBaseName", "imeji-v${defaultConfig.versionName}-$buildType")
     }
 }
 
@@ -119,3 +120,5 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 }
+
+
