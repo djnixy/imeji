@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/chai2010/webp"
@@ -36,6 +37,8 @@ type Generator struct {
 	sem       chan struct{}
 	sf        singleflight.Group
 	busyBytes []byte
+	vipsOnce  sync.Once
+	vipsBin   string
 }
 
 // NewGenerator initializes the thumbnail directory, concurrency limiter, and in-memory busy placeholder.
@@ -57,6 +60,18 @@ func NewGenerator(thumbDir string, maxConcurrent int) (*Generator, error) {
 		sem:       make(chan struct{}, maxConcurrent),
 		busyBytes: busyBytes,
 	}, nil
+}
+
+func (g *Generator) lookupVips() string {
+	g.vipsOnce.Do(func() {
+		if path, err := exec.LookPath("vipsthumbnail"); err == nil {
+			g.vipsBin = path
+			slog.Info("libvips thumbnail engine enabled", "bin", path)
+		} else {
+			slog.Warn("vipsthumbnail not found in PATH; using standard Go image resizer")
+		}
+	})
+	return g.vipsBin
 }
 
 // BusyPlaceholder returns the pre-generated grey WebP placeholder image.
@@ -108,7 +123,7 @@ func (g *Generator) Generate(ctx context.Context, mediaID int64, srcPath, mediaT
 	dst, _ := g.ThumbPathAndMime(mediaID, srcPath, mediaType)
 	switch mediaType {
 	case "image":
-		return g.createImageVersion(srcPath, dst, 600, 600, 85)
+		return g.createImageVersion(ctx, srcPath, dst, 600, 600, 85)
 	case "audio":
 		return g.createAudioThumb(dst)
 	default:
@@ -126,8 +141,21 @@ func (g *Generator) Delete(mediaID int64) {
 	}
 }
 
-func (g *Generator) createImageVersion(src, dst string, maxW, maxH int, quality float32) error {
+func (g *Generator) createImageVersion(ctx context.Context, src, dst string, maxW, maxH int, quality float32) error {
 	slog.Debug("creating image thumbnail", "src", src, "dst", dst)
+
+	// Fast low-RAM streaming path via libvips (vipsthumbnail) for WebP outputs
+	if strings.EqualFold(filepath.Ext(dst), ".webp") {
+		if vipsBin := g.lookupVips(); vipsBin != "" {
+			if err := g.createImageVersionVips(ctx, vipsBin, src, dst, maxW, maxH, int(quality)); err == nil {
+				return nil
+			} else if ctx.Err() != nil {
+				return ctx.Err()
+			} else {
+				slog.Debug("vipsthumbnail fallback to Go decoder", "src", src, "err", err)
+			}
+		}
+	}
 
 	f, err := os.Open(src)
 	if err != nil {
@@ -136,7 +164,7 @@ func (g *Generator) createImageVersion(src, dst string, maxW, maxH int, quality 
 	}
 	defer f.Close()
 
-	// Note: for animated GIFs, image.Decode extracts the first frame cleanly.
+	// Fallback path (also handles animated GIF first-frame extraction and BMP)
 	img, _, err := image.Decode(f)
 	if err != nil {
 		slog.Error("failed to decode image", "src", src, "err", err)
@@ -149,6 +177,33 @@ func (g *Generator) createImageVersion(src, dst string, maxW, maxH int, quality 
 		return g.createErrorThumb(dst)
 	}
 	return nil
+}
+
+func (g *Generator) createImageVersionVips(ctx context.Context, vipsBin, src, dst string, maxW, maxH, quality int) error {
+	tmpFile, err := os.CreateTemp(g.thumbDir, ".vips-*.webp")
+	if err != nil {
+		return err
+	}
+	tmpWebp := tmpFile.Name()
+	_ = tmpFile.Close()
+	_ = os.Remove(tmpWebp)
+	defer os.Remove(tmpWebp)
+
+	tctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	// '>' prevents upscaling smaller images; [Q=85] sets WebP quality
+	sizeSpec := fmt.Sprintf("%dx%d>", maxW, maxH)
+	outSpec := fmt.Sprintf("%s[Q=%d]", tmpWebp, quality)
+
+	cmd := exec.CommandContext(tctx, vipsBin, src, "--size", sizeSpec, "-o", outSpec)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("vipsthumbnail: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+	if !fileExists(tmpWebp) {
+		return errors.New("vipsthumbnail produced no output file")
+	}
+	return os.Rename(tmpWebp, dst)
 }
 
 func (g *Generator) createVideoThumb(ctx context.Context, src, dst string, maxW, maxH int) error {
