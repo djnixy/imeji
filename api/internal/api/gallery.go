@@ -4,20 +4,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
 	"imeji/internal/media"
 )
-
-func escapeLike(s string) string {
-	s = strings.ReplaceAll(s, `\`, `\\`)
-	s = strings.ReplaceAll(s, `%`, `\%`)
-	s = strings.ReplaceAll(s, `_`, `\_`)
-	return s
-}
 
 func isSafePathSegment(seg string) bool {
 	if seg == "" || seg == "." || seg == ".." {
@@ -75,9 +66,8 @@ func (s *Server) handleGallery(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusBadRequest, "Invalid subgroup parameter")
 				return
 			}
-			prefix := filepath.Join(s.cfg.GalleryPath, group, subgroup) + string(os.PathSeparator)
-			conditions = append(conditions, `media.path LIKE ? ESCAPE '\'`)
-			params = append(params, escapeLike(prefix)+"%")
+			conditions = append(conditions, "media.subgroup = ?")
+			params = append(params, subgroup)
 		}
 	}
 
@@ -204,17 +194,12 @@ func (s *Server) handleSubgroups(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sep := string(os.PathSeparator)
-	prefix := filepath.Join(s.cfg.GalleryPath, group) + sep
-	likePattern := escapeLike(prefix) + "%" + escapeLike(sep) + "%"
-
 	rows, err := s.db.QueryContext(r.Context(), `
-		SELECT DISTINCT
-			substr(path, length(?) + 1, instr(substr(path, length(?) + 1), ?) - 1) AS subgroup
+		SELECT DISTINCT subgroup
 		FROM media
-		WHERE group_tag = ? AND path LIKE ? ESCAPE '\'
+		WHERE group_tag = ? AND subgroup IS NOT NULL AND subgroup != ''
 		ORDER BY subgroup ASC
-	`, prefix, prefix, sep, group, likePattern)
+	`, group)
 	if err != nil {
 		slog.Error("subgroups query failed", "group", group, "err", err)
 		writeError(w, http.StatusInternalServerError, "Database error")
@@ -230,9 +215,7 @@ func (s *Server) handleSubgroups(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "Database error")
 			return
 		}
-		if sub != "" {
-			subgroups = append(subgroups, sub)
-		}
+		subgroups = append(subgroups, sub)
 	}
 
 	writeJSON(w, http.StatusOK, subgroups)

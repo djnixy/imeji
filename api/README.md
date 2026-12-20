@@ -1,11 +1,17 @@
-# Imeji API (Single-Binary Go Port)
+# Imeji API v5 (Single-Binary Go Port)
 
-All-in-one Go rewrite of the Imeji media gallery API, background scanner, real-time folder watcher, and thumbnail generator in a single binary and container (no auth required).
+All-in-one Go rewrite of the Imeji media gallery API, background scanner, real-time folder watcher, and `libvips` streaming thumbnail generator in a single binary and container (no auth required).
+
+## What's New in v5
+
+- **Low-RAM `libvips` thumbnails (`vipsthumbnail`):** Streams large AI images in small slices instead of loading entire images into RAM, with automatic fallback to Go's built-in image decoder.
+- **Background manual scans (`202 Accepted`):** `POST /api/scan` and `POST /api/cache/cleanup` return immediately and run in the background while `GET /api/scan/status` reports progress.
+- **Indexed `subgroup` column:** Automatic migration and backfill of subfolder names with composite indexes `(group_tag, subgroup, mtime DESC)` for instant nested-folder browsing at tens of thousands of files.
 
 ## Quick Start (Docker Compose)
 
 1. Open `docker-compose.yml` and change `/path/to/gallery` to your media folder.
-2. Start the container:
+2. Build and start the container:
 
 ```bash
 docker compose up -d --build
