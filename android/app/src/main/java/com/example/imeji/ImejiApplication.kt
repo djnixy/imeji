@@ -1,6 +1,8 @@
 package com.example.imeji
 
 import android.app.Application
+import android.content.ComponentCallbacks2
+import coil.Coil
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.decode.ImageDecoderDecoder
@@ -13,6 +15,7 @@ import com.example.imeji.data.SettingsRepository
 import com.example.imeji.data.dataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -25,7 +28,6 @@ private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 class ImejiApplication : Application(), ImageLoaderFactory {
 
-    // Single shared OkHttpClient (shared ConnectionPool and Dispatcher thread pool)
     val baseOkHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder().build()
     }
@@ -53,8 +55,8 @@ class ImejiApplication : Application(), ImageLoaderFactory {
         }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     override fun newImageLoader(): ImageLoader {
-        // Share baseOkHttpClient's connection pool & dispatcher via newBuilder()
         val coilOkHttpClient = baseOkHttpClient.newBuilder()
             .addInterceptor { chain ->
                 if (DuressState.isActive) {
@@ -67,7 +69,6 @@ class ImejiApplication : Application(), ImageLoaderFactory {
                         .build()
                 }
 
-                // Read cached API key without blocking on DataStore
                 val apiKey = settingsRepository.currentApiKey
                 val newRequest = chain.request().newBuilder().apply {
                     apiKey?.let { header("X-Api-Key", it) }
@@ -79,15 +80,20 @@ class ImejiApplication : Application(), ImageLoaderFactory {
 
         return ImageLoader.Builder(this)
             .okHttpClient(coilOkHttpClient)
+            // Use RGB_565 (2 bytes/px) for opaque images to halve bitmap RAM usage
+            .allowRgb565(true)
+            // Limit concurrent bitmap decodes & fetches to prevent OOM spikes during fast scrolling
+            .decoderDispatcher(Dispatchers.IO.limitedParallelism(2))
+            .fetcherDispatcher(Dispatchers.IO.limitedParallelism(3))
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(0.20) // Cap RAM cache at 20% of available heap
+                    .maxSizePercent(0.12) // Conservative 12% heap cap
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(File(cacheDir, "image_cache"))
-                    .maxSizeBytes(100L * 1024L * 1024L) // 100 MB disk cache cap
+                    .maxSizeBytes(100L * 1024L * 1024L)
                     .build()
             }
             .components {
@@ -97,5 +103,17 @@ class ImejiApplication : Application(), ImageLoaderFactory {
             }
             .crossfade(true)
             .build()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            Coil.imageLoader(this).memoryCache?.clear()
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        Coil.imageLoader(this).memoryCache?.clear()
     }
 }

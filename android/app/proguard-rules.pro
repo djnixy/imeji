@@ -28,3 +28,4 @@
 -keep class com.example.imeji.CleanupResponse { *; }
 -keep class com.example.imeji.DeleteResponse { *; }
 -keep class com.example.imeji.data.OfflineMediaItem { *; }
+-keep class com.example.imeji.ServerConfig { *; }

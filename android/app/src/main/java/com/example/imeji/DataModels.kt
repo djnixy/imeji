@@ -2,6 +2,12 @@ package com.example.imeji
 
 import com.google.gson.annotations.SerializedName
 
+data class ServerConfig(
+    val url: String,
+    val alias: String,
+    val apiKey: String? = null
+)
+
 data class MediaFile(
     val id: Int,
     val path: String,

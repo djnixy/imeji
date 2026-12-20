@@ -16,12 +16,18 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.imeji.MediaFile
+
+private const val FULLSCREEN_MAX_DECODE_PX = 1920
+private const val THUMB_MAX_DECODE_PX = 400
+private const val VIDEO_BUFFER_CAP_BYTES = 8 * 1024 * 1024 // 8 MB (default is ~128 MB)
 
 @Composable
 fun MediaSlide(
@@ -40,7 +46,6 @@ fun MediaSlide(
     var offsetX by remember { mutableStateOf(0f) }
     var offsetY by remember { mutableStateOf(0f) }
 
-    // Reset zoom/pan when file changes or slide becomes inactive
     LaunchedEffect(file, isActive) {
         if (!isActive || scale != 1f) {
             scale = 1f
@@ -115,6 +120,9 @@ fun MediaSlide(
                 val imageRequest = remember(file.id, activeApiUrl, context) {
                     ImageRequest.Builder(context)
                         .data("$activeApiUrl/api/stream/${file.id}")
+                        .size(FULLSCREEN_MAX_DECODE_PX, FULLSCREEN_MAX_DECODE_PX)
+                        .precision(Precision.INEXACT)
+                        .allowRgb565(true)
                         .crossfade(true)
                         .build()
                 }
@@ -132,10 +140,12 @@ fun MediaSlide(
                     contentScale = ContentScale.Fit
                 )
             } else if (!isActive) {
-                // Off-screen pager video: show lightweight thumbnail instead of holding a live ExoPlayer & codec
                 val thumbRequest = remember(file.id, activeApiUrl, context) {
                     ImageRequest.Builder(context)
                         .data("$activeApiUrl/api/thumbnails/${file.id}")
+                        .size(THUMB_MAX_DECODE_PX, THUMB_MAX_DECODE_PX)
+                        .precision(Precision.INEXACT)
+                        .allowRgb565(true)
                         .crossfade(true)
                         .build()
                 }
@@ -155,9 +165,21 @@ fun MediaSlide(
                     }
 
                     val mediaSourceFactory = DefaultMediaSourceFactory(httpDataSourceFactory)
+                    val loadControl = DefaultLoadControl.Builder()
+                        .setBufferDurationsMs(
+                            /* minBufferMs = */ 2_500,
+                            /* maxBufferMs = */ 10_000,
+                            /* bufferForPlaybackMs = */ 1_500,
+                            /* bufferForPlaybackAfterRebufferMs = */ 2_000
+                        )
+                        .setTargetBufferBytes(VIDEO_BUFFER_CAP_BYTES)
+                        .setPrioritizeTimeOverSizeThresholds(false)
+                        .setBackBuffer(0, false)
+                        .build()
 
                     ExoPlayer.Builder(context)
                         .setMediaSourceFactory(mediaSourceFactory)
+                        .setLoadControl(loadControl)
                         .build()
                         .apply {
                             val mediaItem = MediaItem.fromUri("$activeApiUrl/api/stream/${file.id}")
@@ -168,7 +190,6 @@ fun MediaSlide(
                         }
                 }
 
-                // Keyed on exoPlayer so every recreated player is guaranteed to be released
                 DisposableEffect(exoPlayer) {
                     onDispose {
                         exoPlayer.release()

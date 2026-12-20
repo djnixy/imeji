@@ -4,15 +4,19 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.imeji.ImejiApplication
+import com.example.imeji.ServerConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 data class SettingsUiState(
     val isLoading: Boolean = false,
     val activeApi: String = "",
+    val servers: List<ServerConfig> = emptyList(),
     val apiList: List<String> = emptyList(),
     val apiAliases: Map<String, String> = emptyMap(),
     val zoomLevel: Float = 2.5f,
@@ -36,7 +40,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             combine(
                 combine(
                     repository.activeApiUrlFlow,
-                    repository.apiListFlow,
+                    repository.serversFlow,
                     repository.zoomLevelFlow,
                     ::Triple
                 ),
@@ -46,17 +50,20 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     app.offlineRepository.offlineItemsFlow,
                     ::Triple
                 )
-            ) { (activeUrl, urlList, zoom), (offlineLimit, cacheMode, offlineItems) ->
-                val aliases = urlList.associateWith { repository.getAliasForUrl(it) }
+            ) { (activeUrl, servers, zoom), (offlineLimit, cacheMode, offlineItems) ->
+                val urlList = servers.map { it.url }
+                val aliases = servers.associate { it.url to it.alias }
                 val usedBytes = offlineItems.sumOf { it.sizeBytes }
                 SettingsUiState(
                     activeApi = activeUrl,
+                    servers = servers,
                     apiList = urlList,
                     apiAliases = aliases,
                     zoomLevel = zoom,
                     offlineStorageLimitGb = offlineLimit,
                     usedOfflineStorageBytes = usedBytes,
-                    offlineCacheMode = cacheMode
+                    offlineCacheMode = cacheMode,
+                    message = _uiState.value.message
                 )
             }.collect {
                 _uiState.value = it
@@ -67,7 +74,39 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun saveSettings(newActiveApi: String) {
         viewModelScope.launch(Dispatchers.IO) {
             repository.saveApiUrl(newActiveApi)
-            _uiState.value = _uiState.value.copy(message = "Settings saved!")
+            _uiState.update { it.copy(message = "Switched server!") }
+        }
+    }
+
+    fun addServer(alias: String, rawUrl: String, apiKey: String?) {
+        val trimmed = rawUrl.trim().trimEnd('/')
+        val candidate = if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            trimmed
+        } else {
+            "http://$trimmed"
+        }
+
+        if (candidate.toHttpUrlOrNull() == null) {
+            _uiState.update { it.copy(message = "Invalid server URL") }
+            return
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val saved = repository.addServer(alias, candidate, apiKey)
+            _uiState.update { it.copy(message = "Added server '${saved.alias}'") }
+        }
+    }
+
+    fun removeServer(url: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val removed = repository.removeServer(url)
+            if (removed) {
+                _uiState.update { it.copy(message = "Server removed") }
+            } else {
+                _uiState.update { it.copy(message = "Cannot remove the last server") }
+            }
         }
     }
 
@@ -81,15 +120,15 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val response = apiService.cleanCache()
-                _uiState.value = _uiState.value.copy(message = response.message)
+                _uiState.update { it.copy(message = response.message) }
             } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(message = "Cleanup failed")
+                _uiState.update { it.copy(message = "Cleanup failed") }
             }
         }
     }
 
     fun clearMessage() {
-        _uiState.value = _uiState.value.copy(message = null)
+        _uiState.update { it.copy(message = null) }
     }
 
     fun saveOfflineStorageLimit(gb: Float) {
@@ -107,7 +146,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun clearOfflineCache() {
         viewModelScope.launch(Dispatchers.IO) {
             app.offlineRepository.clearAllOfflineMedia(app)
-            _uiState.value = _uiState.value.copy(message = "Offline cache cleared")
+            _uiState.update { it.copy(message = "Offline cache cleared") }
         }
     }
 }
