@@ -35,7 +35,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
+import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.imeji.data.OfflineMediaItem
 import java.time.Instant
 import java.time.ZoneId
@@ -138,8 +141,18 @@ fun OfflineGalleryItem(
             .clickable(onClick = onClick)
     ) {
         if (item.type.lowercase().let { it == "image" || it == "gif" }) {
+            val context = LocalContext.current
+            val imageRequest = remember(item.id, item.fileName, context) {
+                ImageRequest.Builder(context)
+                    .data(item)
+                    .size(360, 360)
+                    .precision(Precision.INEXACT)
+                    .allowRgb565(true)
+                    .crossfade(true)
+                    .build()
+            }
             AsyncImage(
-                model = item,
+                model = imageRequest,
                 contentDescription = "Offline Image",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()

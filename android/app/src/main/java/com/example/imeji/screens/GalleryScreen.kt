@@ -70,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow // For dropdown button text
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.imeji.GalleryUiState
 import com.example.imeji.GroupInfo
 import com.example.imeji.MediaFile
@@ -422,7 +423,7 @@ fun GalleryGrid(
             }
             if (cacheMode == "ALL") {
                 LaunchedEffect(file.id) {
-                    offlineViewModel.saveItem(file, activeApiUrl, activeApiKey)
+                    offlineViewModel.saveItemSuspending(file, activeApiUrl, activeApiKey)
                 }
             }
             MediaThumbnail(
@@ -458,6 +459,9 @@ fun MediaThumbnail(
     val imageRequest = remember(thumbnailUrl, activeApiKey, context) {
         ImageRequest.Builder(context)
             .data(thumbnailUrl)
+            .size(360, 360)
+            .precision(Precision.INEXACT)
+            .allowRgb565(true)
             .apply {
                 activeApiKey?.let {
                     addHeader("X-Api-Key", it)

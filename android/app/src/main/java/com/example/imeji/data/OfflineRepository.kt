@@ -47,8 +47,9 @@ class OfflineRepository(
 
         private val IMAGE_TYPES = setOf("image", "gif")
         private const val JPEG_QUALITY = 85
-        private const val MAX_IMAGE_DIMENSION = 2048
-        private const val MAX_CONCURRENT_DOWNLOADS = 2
+        private const val MAX_IMAGE_DIMENSION = 1600
+        private const val MAX_CONCURRENT_DOWNLOADS = 1
+        private const val MAX_CONCURRENT_DECRYPTS = 2
     }
 
     private val gson = Gson()
@@ -56,6 +57,7 @@ class OfflineRepository(
 
     // Limits concurrent offline downloads/encryptions to prevent OOM spikes in "ALL" cache mode
     private val downloadSemaphore = Semaphore(MAX_CONCURRENT_DOWNLOADS)
+    private val decryptSemaphore = Semaphore(MAX_CONCURRENT_DECRYPTS)
     private val indexMutex = Mutex()
     private val inFlightIds = mutableSetOf<Int>()
     private val indexLoaded = AtomicBoolean(false)
@@ -206,7 +208,7 @@ class OfflineRepository(
         context: Context,
         item: OfflineMediaItem,
         uniqueTempName: Boolean = false
-    ): File = withContext(Dispatchers.IO) {
+    ): File = decryptSemaphore.withPermit { withContext(Dispatchers.IO) {
         if (DuressState.isActive) throw IllegalStateException("Decryption unavailable")
 
         val passcode = settingsRepository.passcodeFlow.first()
@@ -233,7 +235,7 @@ class OfflineRepository(
             tempFile.delete()
             throw e
         }
-    }
+    } }
 
     suspend fun deleteOfflineItem(context: Context, item: OfflineMediaItem) {
         withContext(Dispatchers.IO) {

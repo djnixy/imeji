@@ -33,7 +33,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
+import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.imeji.data.OfflineMediaItem
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -219,9 +222,17 @@ fun OfflineMediaViewer(
                     }
                     .then(dragModifier)
             ) {
-                // Uses Coil's OfflineMediaFetcher + MemoryCache directly (no persistent temp file duplication)
+                val context = LocalContext.current
+                val imageRequest = remember(item.id, item.fileName, context) {
+                    ImageRequest.Builder(context)
+                        .data(item)
+                        .size(1920, 1920)
+                        .precision(Precision.INEXACT)
+                        .allowRgb565(true)
+                        .build()
+                }
                 AsyncImage(
-                    model = item,
+                    model = imageRequest,
                     contentDescription = "Offline Image",
                     modifier = Modifier
                         .graphicsLayer(

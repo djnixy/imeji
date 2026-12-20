@@ -59,11 +59,21 @@ class OfflineViewModel(application: Application) : AndroidViewModel(application)
      */
     fun saveItem(mediaFile: MediaFile, apiUrl: String, apiKey: String?) {
         viewModelScope.launch(Dispatchers.IO) {
-            try {
-                offlineRepo.saveMediaOffline(app, mediaFile, apiUrl, apiKey).getOrThrow()
-            } catch (e: Exception) {
-                android.util.Log.e("OfflineViewModel", "Failed to save media item ${mediaFile.id} offline", e)
-            }
+            saveItemSuspending(mediaFile, apiUrl, apiKey)
+        }
+    }
+
+    /**
+     * Cancellable suspend variant for grid items in "ALL" cache mode so scrolling
+     * past items cancels pending queued downloads instead of piling up coroutines.
+     */
+    suspend fun saveItemSuspending(mediaFile: MediaFile, apiUrl: String, apiKey: String?) {
+        try {
+            offlineRepo.saveMediaOffline(app, mediaFile, apiUrl, apiKey).getOrThrow()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.e("OfflineViewModel", "Failed to save media item ${mediaFile.id} offline", e)
         }
     }
 
