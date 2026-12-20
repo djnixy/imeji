@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useCallback, useMemo } from 'react';
-import { getRuntimeDefaults } from '../lib/config';
+import { getRuntimeDefaults, VALID_DENSITIES } from '../lib/config';
 
 const STORAGE_KEY = 'imeji-settings';
 
@@ -7,10 +7,12 @@ function sanitizeSettings(raw, defaults) {
   const zoomRaw = raw?.zoomLevel ?? raw?.zoom_level;
   const batchRaw = raw?.galleryBatchSize;
   const preloadRaw = raw?.randomPreloadCount;
+  const densityRaw = raw?.gridDensity;
 
   const zoomLevel = Number.parseFloat(zoomRaw);
   const galleryBatchSize = Number.parseInt(batchRaw, 10);
   const randomPreloadCount = Number.parseInt(preloadRaw, 10);
+  const gridDensity = VALID_DENSITIES.includes(densityRaw) ? densityRaw : defaults.gridDensity;
 
   return {
     zoomLevel: Number.isFinite(zoomLevel) && zoomLevel >= 1.1 && zoomLevel <= 10 ? zoomLevel : defaults.zoomLevel,
@@ -22,6 +24,7 @@ function sanitizeSettings(raw, defaults) {
       Number.isFinite(randomPreloadCount) && randomPreloadCount >= 1 && randomPreloadCount <= 20
         ? randomPreloadCount
         : defaults.randomPreloadCount,
+    gridDensity,
   };
 }
 

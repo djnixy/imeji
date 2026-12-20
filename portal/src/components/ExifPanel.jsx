@@ -1,18 +1,26 @@
 import React, { useMemo } from 'react';
-import { CloseIcon } from './Icons';
+import { CloseIcon, CopyIcon } from './Icons';
 import { parseExifData, isTagField, splitExifTags } from '../lib/exif';
 import { useToast } from '../contexts/ToastContext';
 
-export default function ExifPanel({ exif, onClose }) {
+export default function ExifPanel({ exif, onClose, onFilterTag }) {
   const { notify } = useToast();
   const entries = useMemo(() => parseExifData(exif), [exif]);
 
-  const handleCopyTag = async (tag) => {
+  const copyText = async (text, label = 'Copied') => {
     try {
-      await navigator.clipboard.writeText(tag);
-      notify(`Copied "${tag}"`);
+      await navigator.clipboard.writeText(String(text));
+      notify(label);
     } catch {
-      // Clipboard unavailable in insecure context
+      notify('Clipboard unavailable', 'error');
+    }
+  };
+
+  const handleTagClick = (e, tag) => {
+    if (e.altKey || !onFilterTag) {
+      copyText(tag, `Copied "${tag}"`);
+    } else {
+      onFilterTag(tag);
     }
   };
 
@@ -42,32 +50,50 @@ export default function ExifPanel({ exif, onClose }) {
         {!entries ? (
           <p className="exif-empty">No EXIF metadata available.</p>
         ) : (
-          <div className="exif-list">
-            {entries.map(([key, value]) => (
-              <div key={key} className="exif-row">
-                <div className="exif-key">{key}</div>
-                <div className="exif-val">
-                  {isTagField(key, value) ? (
-                    <div className="exif-tags">
-                      {splitExifTags(value).map((tag, idx) => (
-                        <button
-                          key={`${tag}-${idx}`}
-                          type="button"
-                          className="exif-tag"
-                          onClick={() => handleCopyTag(tag)}
-                          title="Copy tag"
-                        >
-                          {tag}
-                        </button>
-                      ))}
-                    </div>
-                  ) : (
-                    String(value)
-                  )}
+          <>
+            {onFilterTag && (
+              <p className="exif-hint">Click a tag to filter gallery · Alt+click to copy</p>
+            )}
+            <div className="exif-list">
+              {entries.map(([key, value]) => (
+                <div key={key} className="exif-row">
+                  <div className="exif-row-head">
+                    <div className="exif-key">{key}</div>
+                    <button
+                      type="button"
+                      className="exif-copy-btn"
+                      onClick={() => copyText(value, `Copied ${key}`)}
+                      title={`Copy ${key}`}
+                      aria-label={`Copy ${key}`}
+                    >
+                      <CopyIcon size={11} />
+                      <span>Copy</span>
+                    </button>
+                  </div>
+
+                  <div className="exif-val">
+                    {isTagField(key, value) ? (
+                      <div className="exif-tags">
+                        {splitExifTags(value).map((tag, idx) => (
+                          <button
+                            key={`${tag}-${idx}`}
+                            type="button"
+                            className="exif-tag"
+                            onClick={(e) => handleTagClick(e, tag)}
+                            title={onFilterTag ? `Filter by "${tag}" (Alt+click to copy)` : 'Copy tag'}
+                          >
+                            {tag}
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      String(value)
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          </>
         )}
       </div>
     </aside>

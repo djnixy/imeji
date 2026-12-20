@@ -23,6 +23,8 @@ type Config struct {
 	InitialScanMaxMedia  int
 	ScanInterval         time.Duration
 	EnableScanner        bool
+	ScanWorkers          int
+	ThumbWorkers         int
 	WatchdogPolling      bool
 	WatchdogPollInterval time.Duration
 	CORSAllowedOrigin    string
@@ -50,6 +52,8 @@ func Load() *Config {
 		InitialScanMaxMedia:  getEnvInt("INITIAL_SCAN_MAX_MEDIA", 5000),
 		ScanInterval:         time.Duration(scanIntervalSec) * time.Second,
 		EnableScanner:        getEnvBool("ENABLE_SCANNER", true),
+		ScanWorkers:          getEnvInt("SCAN_WORKERS", 0),
+		ThumbWorkers:         getEnvInt("THUMB_WORKERS", 0),
 		WatchdogPolling:      getEnvBool("WATCHDOG_POLLING", false),
 		WatchdogPollInterval: time.Duration(pollIntervalSec) * time.Second,
 		CORSAllowedOrigin:    getEnv("CORS_ALLOWED_ORIGIN", "*"),

@@ -1,6 +1,7 @@
 services:
   imeji:
     build: .
+    mem_limit: 512m
     ports:
       - "5000:5000"
     environment:
@@ -11,7 +12,12 @@ services:
       ENABLE_SCANNER: "true"
       SCAN_INTERVAL: "21600"
       INITIAL_SCAN_MAX_MEDIA: "5000"
+      SCAN_WORKERS: "2"
+      THUMB_WORKERS: "2"
       WATCHDOG_POLLING: "0"
+      WATCHDOG_POLL_INTERVAL: "5"
+      GOMEMLIMIT: "400MiB"
+      GOGC: "50"
       # SECONDARY_MOUNT_PATH: "/mnt/secondary"
     volumes:
       - ./data:/app/data

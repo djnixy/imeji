@@ -1,12 +1,20 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useSearchParams, useLocation, useNavigate } from 'react-router-dom';
 import Gallery from '../components/Gallery';
 import Viewer from '../components/Viewer';
 import ScanningDisplay from '../components/ScanningDisplay';
-import { SearchIcon, CloseIcon, RefreshIcon } from '../components/Icons';
-import useDebounce from '../hooks/useDebounce';
+import {
+  SearchIcon,
+  CloseIcon,
+  RefreshIcon,
+  DensityCompactIcon,
+  DensityDefaultIcon,
+  DensityLargeIcon,
+} from '../components/Icons';
 import { useSettings } from '../contexts/SettingsContext';
 import { useToast } from '../contexts/ToastContext';
 import { api } from '../lib/api';
+import { isEditableTarget } from '../lib/keyboard';
 
 const SORT_OPTIONS = [
   { value: 'random', label: 'Random' },
@@ -16,9 +24,29 @@ const SORT_OPTIONS = [
   { value: 'file_desc', label: 'Name Z–A' },
 ];
 
-export default function GalleryPage() {
-  const { settings } = useSettings();
+const VALID_SORTS = new Set(SORT_OPTIONS.map((o) => o.value));
+
+const DENSITY_OPTIONS = [
+  { value: 'compact', label: 'Compact grid', Icon: DensityCompactIcon },
+  { value: 'default', label: 'Default grid', Icon: DensityDefaultIcon },
+  { value: 'large', label: 'Large grid', Icon: DensityLargeIcon },
+];
+
+export default function GalleryPage({ shortcutsOpen = false }) {
+  const { settings, saveSettings } = useSettings();
   const { notify } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  const urlQuery = searchParams.get('q') || '';
+  const rawSort = searchParams.get('sort') || 'random';
+  const sortBy = VALID_SORTS.has(rawSort) ? rawSort : 'random';
+  const selectedGroup = searchParams.get('group') || '';
+  const selectedSubgroup = selectedGroup ? searchParams.get('subgroup') || '' : '';
+
+  const [queryInput, setQueryInput] = useState(urlQuery);
+  const [shuffleTick, setShuffleTick] = useState(0);
 
   const [scanStatus, setScanStatus] = useState({
     scan_complete: false,
@@ -28,26 +56,77 @@ export default function GalleryPage() {
 
   const [files, setFiles] = useState([]);
   const [viewerIndex, setViewerIndex] = useState(null);
-
-  const [sortBy, setSortBy] = useState('random');
-  const [shuffleTick, setShuffleTick] = useState(0);
-  const [query, setQuery] = useState('');
-  const debouncedQuery = useDebounce(query, 350);
+  const [restoreFocusIndex, setRestoreFocusIndex] = useState(null);
 
   const [groups, setGroups] = useState([]);
-  const [selectedGroup, setSelectedGroup] = useState('');
   const [subgroups, setSubgroups] = useState([]);
-  const [selectedSubgroup, setSelectedSubgroup] = useState('');
   const [isLoadingSubgroups, setIsLoadingSubgroups] = useState(false);
 
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
 
-  const filterKey = `${sortBy}|${debouncedQuery}|${selectedGroup}|${selectedSubgroup}|${shuffleTick}`;
+  const searchInputRef = useRef(null);
+  const lastViewerIndexRef = useRef(null);
+
+  const filterKey = `${sortBy}|${urlQuery}|${selectedGroup}|${selectedSubgroup}|${shuffleTick}`;
   const prevFilterKeyRef = useRef(filterKey);
 
-  // Poll scan status using sequential timeout (prevents overlapping polls)
+  // Helper to update URL search params cleanly
+  const updateParams = useCallback(
+    (patch, { replace = false } = {}) => {
+      const next = new URLSearchParams(searchParams);
+      Object.entries(patch).forEach(([key, value]) => {
+        if (!value || (key === 'sort' && value === 'random')) {
+          next.delete(key);
+        } else {
+          next.set(key, value);
+        }
+      });
+      setSearchParams(next, { replace });
+    },
+    [searchParams, setSearchParams]
+  );
+
+  // Sync external URL query changes (e.g. Back/Forward or tag filter) into input
+  useEffect(() => {
+    setQueryInput(urlQuery);
+  }, [urlQuery]);
+
+  // Push user typing into URL after 350ms without overwriting immediate URL updates
+  useEffect(() => {
+    if (queryInput === urlQuery) return;
+    const timer = setTimeout(() => {
+      updateParams({ q: queryInput }, { replace: true });
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [queryInput, urlQuery, updateParams]);
+
+  // Close viewer automatically when browser Back pops the viewer history state
+  useEffect(() => {
+    if (!location.state?.viewerOpen && viewerIndex !== null) {
+      setRestoreFocusIndex(lastViewerIndexRef.current);
+      setViewerIndex(null);
+    }
+  }, [location.state, viewerIndex]);
+
+  // Keyboard shortcut '/' to focus search when in gallery
+  useEffect(() => {
+    if (viewerIndex !== null || shortcutsOpen) return;
+
+    const onKeyDown = (e) => {
+      if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !isEditableTarget(e.target)) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [viewerIndex, shortcutsOpen]);
+
+  // Poll scan status using sequential timeout
   useEffect(() => {
     let active = true;
     let timerId = null;
@@ -76,7 +155,7 @@ export default function GalleryPage() {
     };
   }, []);
 
-  // Load top-level groups once scan finishes
+  // Load top-level groups once scan completes
   useEffect(() => {
     if (!scanStatus.scan_complete) return;
     const controller = new AbortController();
@@ -99,7 +178,6 @@ export default function GalleryPage() {
   useEffect(() => {
     if (!selectedGroup) {
       setSubgroups([]);
-      setSelectedSubgroup('');
       return;
     }
 
@@ -125,12 +203,13 @@ export default function GalleryPage() {
     return () => controller.abort();
   }, [selectedGroup]);
 
-  // Fetch gallery items cleanly without stale-page race conditions
+  // Fetch gallery items cleanly with scroll reset on filter change
   useEffect(() => {
     if (!scanStatus.scan_complete) return;
 
     if (prevFilterKeyRef.current !== filterKey) {
       prevFilterKeyRef.current = filterKey;
+      window.scrollTo({ top: 0, behavior: 'instant' });
       if (page !== 1) {
         setPage(1);
         return;
@@ -144,7 +223,7 @@ export default function GalleryPage() {
       .getGallery(
         {
           sort: sortBy,
-          q: debouncedQuery,
+          q: urlQuery,
           page,
           limit: settings.galleryBatchSize,
           group: selectedGroup,
@@ -173,31 +252,12 @@ export default function GalleryPage() {
     filterKey,
     page,
     sortBy,
-    debouncedQuery,
+    urlQuery,
     selectedGroup,
     selectedSubgroup,
     settings.galleryBatchSize,
     notify,
   ]);
-
-  // Infinite scroll sentinel
-  const observerRef = useRef(null);
-  const lastItemRef = useCallback(
-    (node) => {
-      if (isLoading) return;
-      if (observerRef.current) observerRef.current.disconnect();
-      observerRef.current = new IntersectionObserver(
-        (entries) => {
-          if (entries[0]?.isIntersecting && hasMore) {
-            setPage((prev) => prev + 1);
-          }
-        },
-        { rootMargin: '400px' }
-      );
-      if (node) observerRef.current.observe(node);
-    },
-    [isLoading, hasMore]
-  );
 
   const loadMore = useCallback(() => {
     if (!isLoading && hasMore) {
@@ -205,10 +265,46 @@ export default function GalleryPage() {
     }
   }, [isLoading, hasMore]);
 
-  const handleGroupSelect = (groupTag) => {
-    setSelectedGroup(groupTag);
-    setSelectedSubgroup('');
-  };
+  const openViewer = useCallback(
+    (index) => {
+      lastViewerIndexRef.current = index;
+      setViewerIndex(index);
+      if (!location.state?.viewerOpen) {
+        navigate(
+          { pathname: location.pathname, search: location.search },
+          { state: { viewerOpen: true } }
+        );
+      }
+    },
+    [location.pathname, location.search, location.state, navigate]
+  );
+
+  const handleViewerIndexChange = useCallback((nextIndex) => {
+    lastViewerIndexRef.current = nextIndex;
+    setViewerIndex(nextIndex);
+  }, []);
+
+  const closeViewer = useCallback(() => {
+    setRestoreFocusIndex(lastViewerIndexRef.current);
+    setViewerIndex(null);
+    if (location.state?.viewerOpen) {
+      navigate(-1);
+    }
+  }, [location.state, navigate]);
+
+  const handleFilterTag = useCallback(
+    (tag) => {
+      setViewerIndex(null);
+      setQueryInput(tag);
+      updateParams({ q: tag }, { replace: Boolean(location.state?.viewerOpen) });
+    },
+    [location.state, updateParams]
+  );
+
+  const clearFilters = useCallback(() => {
+    setQueryInput('');
+    setSearchParams({}, { replace: false });
+  }, [setSearchParams]);
 
   const handleLike = useCallback(
     async (fileId) => {
@@ -237,9 +333,11 @@ export default function GalleryPage() {
 
       if (viewerIndex !== null) {
         if (nextFiles.length === 0) {
-          setViewerIndex(null);
+          closeViewer();
         } else if (viewerIndex >= nextFiles.length) {
-          setViewerIndex(nextFiles.length - 1);
+          const clamped = nextFiles.length - 1;
+          lastViewerIndexRef.current = clamped;
+          setViewerIndex(clamped);
         }
       }
 
@@ -252,12 +350,15 @@ export default function GalleryPage() {
         notify(err.message || 'Failed to delete file', 'error');
       }
     },
-    [files, viewerIndex, notify]
+    [files, viewerIndex, closeViewer, notify]
   );
 
   if (!scanStatus.scan_complete) {
     return <ScanningDisplay progress={scanStatus.progress} total={scanStatus.total} />;
   }
+
+  const hasActiveFilters = Boolean(urlQuery || selectedGroup || selectedSubgroup);
+  const isTransitioning = isLoading && page === 1 && files.length > 0;
 
   return (
     <>
@@ -268,31 +369,65 @@ export default function GalleryPage() {
               <SearchIcon size={14} />
             </span>
             <input
+              ref={searchInputRef}
               type="text"
               className="search-input"
               placeholder="Filter filename or EXIF…"
               aria-label="Filter filename or EXIF"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              value={queryInput}
+              onChange={(e) => setQueryInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  if (queryInput) {
+                    setQueryInput('');
+                    updateParams({ q: '' }, { replace: true });
+                  } else {
+                    e.currentTarget.blur();
+                  }
+                }
+              }}
             />
-            {query && (
+            {queryInput ? (
               <button
                 type="button"
                 className="search-clear-btn"
-                onClick={() => setQuery('')}
+                onClick={() => {
+                  setQueryInput('');
+                  updateParams({ q: '' }, { replace: true });
+                }}
                 aria-label="Clear filter"
               >
                 <CloseIcon size={13} />
               </button>
+            ) : (
+              <kbd className="search-kbd" aria-hidden="true">
+                /
+              </kbd>
             )}
           </div>
 
           <div className="toolbar-controls">
+            <div className="density-group" role="group" aria-label="Grid density">
+              {DENSITY_OPTIONS.map(({ value, label, Icon }) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={`density-btn${settings.gridDensity === value ? ' active' : ''}`}
+                  onClick={() => saveSettings({ gridDensity: value })}
+                  title={label}
+                  aria-label={label}
+                  aria-pressed={settings.gridDensity === value}
+                >
+                  <Icon size={13} />
+                </button>
+              ))}
+            </div>
+
             <select
               className="sort-select"
               aria-label="Sort media"
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value)}
+              onChange={(e) => updateParams({ sort: e.target.value })}
             >
               {SORT_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -322,7 +457,7 @@ export default function GalleryPage() {
               role="tab"
               aria-selected={selectedGroup === ''}
               className={`filter-chip${selectedGroup === '' ? ' active' : ''}`}
-              onClick={() => handleGroupSelect('')}
+              onClick={() => updateParams({ group: '', subgroup: '' })}
             >
               All
             </button>
@@ -333,7 +468,7 @@ export default function GalleryPage() {
                 role="tab"
                 aria-selected={selectedGroup === group.group_tag}
                 className={`filter-chip${selectedGroup === group.group_tag ? ' active' : ''}`}
-                onClick={() => handleGroupSelect(group.group_tag)}
+                onClick={() => updateParams({ group: group.group_tag, subgroup: '' })}
               >
                 <span>{group.group_tag}</span>
                 <span className="filter-chip-count">{group.count}</span>
@@ -353,7 +488,7 @@ export default function GalleryPage() {
                   role="tab"
                   aria-selected={selectedSubgroup === ''}
                   className={`filter-chip${selectedSubgroup === '' ? ' active' : ''}`}
-                  onClick={() => setSelectedSubgroup('')}
+                  onClick={() => updateParams({ subgroup: '' })}
                 >
                   All {selectedGroup}
                 </button>
@@ -364,7 +499,7 @@ export default function GalleryPage() {
                     role="tab"
                     aria-selected={selectedSubgroup === sub}
                     className={`filter-chip${selectedSubgroup === sub ? ' active' : ''}`}
-                    onClick={() => setSelectedSubgroup(sub)}
+                    onClick={() => updateParams({ subgroup: sub })}
                   >
                     {sub}
                   </button>
@@ -377,9 +512,16 @@ export default function GalleryPage() {
 
       <Gallery
         files={files}
-        onSelect={setViewerIndex}
-        lastItemRef={lastItemRef}
+        density={settings.gridDensity}
+        onSelect={openViewer}
+        onLoadMore={loadMore}
+        hasMore={hasMore}
         isLoading={isLoading}
+        isDimmed={isTransitioning}
+        focusIndex={restoreFocusIndex}
+        onFocusRestored={() => setRestoreFocusIndex(null)}
+        hasActiveFilters={hasActiveFilters}
+        onClearFilters={clearFilters}
       />
 
       {isLoading && (
@@ -392,13 +534,15 @@ export default function GalleryPage() {
         <Viewer
           files={files}
           activeIndex={viewerIndex}
-          onIndexChange={setViewerIndex}
-          onClose={() => setViewerIndex(null)}
+          onIndexChange={handleViewerIndexChange}
+          onClose={closeViewer}
           onLike={handleLike}
           onDelete={handleDelete}
           onLoadMore={loadMore}
+          onFilterTag={handleFilterTag}
           zoomLevel={settings.zoomLevel}
           isLoadingMore={isLoading && page > 1}
+          shortcutsOpen={shortcutsOpen}
         />
       )}
     </>

@@ -4,6 +4,8 @@ import ExifPanel from './ExifPanel';
 import ConfirmDialog from './ConfirmDialog';
 import {
   InfoIcon,
+  DownloadIcon,
+  RefreshIcon,
   HeartIcon,
   TrashIcon,
   CloseIcon,
@@ -11,6 +13,7 @@ import {
   ChevronRightIcon,
 } from './Icons';
 import { api } from '../lib/api';
+import { isEditableTarget } from '../lib/keyboard';
 
 const HUD_TIMEOUT_MS = 2800;
 const WHEEL_COOLDOWN_MS = 320;
@@ -24,13 +27,15 @@ export default function Viewer({
   onLike,
   onDelete,
   onLoadMore,
+  onFilterTag,
+  onReroll,
   zoomLevel = 2.5,
   isLoadingMore = false,
-  extraAction = null,
+  shortcutsOpen = false,
 }) {
   const [showExif, setShowExif] = useState(false);
   const [hudVisible, setHudVisible] = useState(true);
-  const [isZoomed, setIsZoomed] = useState(false);
+  const [currentScale, setCurrentScale] = useState(1);
   const [pendingDeleteId, setPendingDeleteId] = useState(null);
 
   const hudTimerRef = useRef(null);
@@ -40,8 +45,10 @@ export default function Viewer({
   const total = files.length;
   const safeIndex = total > 0 ? Math.min(Math.max(activeIndex, 0), total - 1) : 0;
   const currentFile = files[safeIndex] || null;
+  const isZoomed = currentScale > 1.01;
   const canPrev = safeIndex > 0;
   const canNext = safeIndex < total - 1;
+  const modalBlocking = pendingDeleteId !== null || shortcutsOpen;
 
   const goPrev = useCallback(() => {
     if (safeIndex > 0) onIndexChange(safeIndex - 1);
@@ -57,6 +64,17 @@ export default function Viewer({
     if (!showExif) {
       hudTimerRef.current = setTimeout(() => setHudVisible(false), HUD_TIMEOUT_MS);
     }
+  }, [showExif]);
+
+  const toggleHud = useCallback(() => {
+    clearTimeout(hudTimerRef.current);
+    setHudVisible((prev) => {
+      const next = !prev;
+      if (next && !showExif) {
+        hudTimerRef.current = setTimeout(() => setHudVisible(false), HUD_TIMEOUT_MS);
+      }
+      return next;
+    });
   }, [showExif]);
 
   // Lock background scroll while viewer is open
@@ -97,11 +115,13 @@ export default function Viewer({
     }
   }, [safeIndex, total, onLoadMore]);
 
-  // Keyboard navigation & shortcuts
+  // Keyboard navigation & shortcuts (guarded against open dialogs)
   useEffect(() => {
-    if (pendingDeleteId !== null) return;
+    if (modalBlocking) return;
 
     const onKeyDown = (e) => {
+      if (isEditableTarget(e.target)) return;
+
       if (e.key === 'Escape') {
         if (showExif) {
           setShowExif(false);
@@ -123,15 +143,17 @@ export default function Viewer({
         onLike(currentFile.id);
       } else if ((e.key === 'd' || e.key === 'D') && currentFile && onDelete) {
         setPendingDeleteId(currentFile.id);
+      } else if ((e.key === 'r' || e.key === 'R') && onReroll) {
+        onReroll();
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pendingDeleteId, showExif, onClose, goNext, goPrev, currentFile, onLike, onDelete]);
+  }, [modalBlocking, showExif, onClose, goNext, goPrev, currentFile, onLike, onDelete, onReroll]);
 
   const handleWheel = (e) => {
-    if (isZoomed || showExif || wheelLockedRef.current) return;
+    if (e.ctrlKey || e.metaKey || isZoomed || showExif || wheelLockedRef.current) return;
     if (Math.abs(e.deltaY) < 18) return;
 
     wheelLockedRef.current = true;
@@ -144,7 +166,6 @@ export default function Viewer({
   };
 
   const handleTouchStart = (e) => {
-    revealHud();
     if (isZoomed || e.touches.length !== 1) return;
     touchStartRef.current = {
       x: e.touches[0].clientX,
@@ -191,7 +212,9 @@ export default function Viewer({
           key={`${currentFile.id}-${safeIndex}`}
           file={currentFile}
           zoomLevel={zoomLevel}
-          onZoomChange={setIsZoomed}
+          onScaleChange={setCurrentScale}
+          onToggleHud={toggleHud}
+          shortcutsDisabled={modalBlocking}
         />
       </div>
 
@@ -203,11 +226,35 @@ export default function Viewer({
               {safeIndex + 1} / {total}
             </span>
           )}
+          {isZoomed && (
+            <span className="viewer-zoom-pill">{currentScale.toFixed(1)}×</span>
+          )}
           <span className="viewer-filename">{currentFile.filename || currentFile.path}</span>
         </div>
 
         <div className="viewer-actions">
-          {extraAction}
+          {onReroll && (
+            <button
+              type="button"
+              className="viewer-btn"
+              onClick={onReroll}
+              title="Another random match (r)"
+              aria-label="Roll another match"
+            >
+              <RefreshIcon size={16} />
+            </button>
+          )}
+
+          <a
+            href={api.streamUrl(currentFile.id)}
+            download={currentFile.filename || ''}
+            className="viewer-btn"
+            title="Download original"
+            aria-label="Download original"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <DownloadIcon size={17} />
+          </a>
 
           {currentFile.type === 'image' && (
             <button
@@ -288,7 +335,11 @@ export default function Viewer({
       )}
 
       {showExif && currentFile.type === 'image' && (
-        <ExifPanel exif={currentFile.exif} onClose={() => setShowExif(false)} />
+        <ExifPanel
+          exif={currentFile.exif}
+          onClose={() => setShowExif(false)}
+          onFilterTag={onFilterTag}
+        />
       )}
 
       <ConfirmDialog
