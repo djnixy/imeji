@@ -257,8 +257,14 @@ func (s *Scanner) discoverFiles(
 		}
 	}
 
-	// Walk top-level subdirectories concurrently (up to 4 workers)
-	workers := 4
+	// Walk top-level subdirectories concurrently
+	workers := s.cfg.ScanWorkers
+	if workers <= 0 {
+		workers = 4
+	}
+	if workers > 4 {
+		workers = 4
+	}
 	if len(subdirs) < workers {
 		workers = len(subdirs)
 	}
@@ -317,12 +323,15 @@ func (s *Scanner) processFiles(
 	dbMedia map[string]dbFileState,
 	videoCache map[string]videoDimCacheEntry,
 ) (int, int, error) {
-	cpuWorkers := runtime.NumCPU()
-	if cpuWorkers > 8 {
-		cpuWorkers = 8
-	}
-	if cpuWorkers < 2 {
-		cpuWorkers = 2
+	cpuWorkers := s.cfg.ScanWorkers
+	if cpuWorkers <= 0 {
+		cpuWorkers = runtime.NumCPU()
+		if cpuWorkers > 8 {
+			cpuWorkers = 8
+		}
+		if cpuWorkers < 2 {
+			cpuWorkers = 2
+		}
 	}
 
 	jobs := make(chan discoveredFile, cpuWorkers*4)
@@ -713,12 +722,15 @@ func (s *Scanner) PrecomputeMissingThumbnails(ctx context.Context, batchSize int
 
 	slog.Info("precomputing missing thumbnails", "count", len(missing))
 
-	thumbWorkers := runtime.NumCPU()
-	if thumbWorkers > 4 {
-		thumbWorkers = 4
-	}
-	if thumbWorkers < 2 {
-		thumbWorkers = 2
+	thumbWorkers := s.cfg.ThumbWorkers
+	if thumbWorkers <= 0 {
+		thumbWorkers = runtime.NumCPU()
+		if thumbWorkers > 4 {
+			thumbWorkers = 4
+		}
+		if thumbWorkers < 2 {
+			thumbWorkers = 2
+		}
 	}
 
 	jobCh := make(chan thumbJob, len(missing))

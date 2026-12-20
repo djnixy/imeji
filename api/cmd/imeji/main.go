@@ -47,7 +47,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	thumbGen, err := thumbnails.NewGenerator(cfg.ThumbDir, 4)
+	thumbGen, err := thumbnails.NewGenerator(cfg.ThumbDir, cfg.ThumbWorkers)
 	if err != nil {
 		slog.Error("failed to initialize thumbnail generator", "err", err)
 		os.Exit(1)
@@ -98,7 +98,7 @@ func main() {
 	}
 
 	go func() {
-		slog.Info("imeji server listening", "addr", httpSrv.Addr, "background_scanner", runScanner)
+		slog.Info("imeji server listening", "addr", httpSrv.Addr, "background_scanner", runScanner, "scan_workers", cfg.ScanWorkers, "thumb_workers", cfg.ThumbWorkers)
 		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("HTTP server failed", "err", err)
 			stop()
