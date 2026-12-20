@@ -1,12 +1,11 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import Viewer from '../components/Viewer';
-import { RefreshIcon } from '../components/Icons';
 import { useSettings } from '../contexts/SettingsContext';
 import { useToast } from '../contexts/ToastContext';
 import { api } from '../lib/api';
 
-export default function RandomResultPage() {
+export default function RandomResultPage({ shortcutsOpen = false }) {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { settings } = useSettings();
@@ -50,16 +49,12 @@ export default function RandomResultPage() {
     setRollTick((t) => t + 1);
   }, []);
 
-  // Shortcut 'r' to roll another random match
-  useEffect(() => {
-    const onKeyDown = (e) => {
-      if (e.key === 'r' || e.key === 'R') {
-        rollAnother();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [rollAnother]);
+  const handleFilterTag = useCallback(
+    (tag) => {
+      navigate(`/?q=${encodeURIComponent(tag)}`);
+    },
+    [navigate]
+  );
 
   const handleLike = useCallback(
     async (fileId) => {
@@ -114,19 +109,11 @@ export default function RandomResultPage() {
       onClose={() => navigate('/search')}
       onLike={handleLike}
       onDelete={handleDelete}
+      onFilterTag={handleFilterTag}
+      onReroll={rollAnother}
       zoomLevel={settings.zoomLevel}
       isLoadingMore={isLoading}
-      extraAction={
-        <button
-          type="button"
-          className="viewer-btn"
-          onClick={rollAnother}
-          title="Another random match (r)"
-          aria-label="Roll another match"
-        >
-          <RefreshIcon size={16} />
-        </button>
-      }
+      shortcutsOpen={shortcutsOpen}
     />
   );
 }

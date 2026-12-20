@@ -5,7 +5,7 @@ import { useSettings } from '../contexts/SettingsContext';
 import { useToast } from '../contexts/ToastContext';
 import { api } from '../lib/api';
 
-export default function RandomPage() {
+export default function RandomPage({ shortcutsOpen = false }) {
   const navigate = useNavigate();
   const { settings } = useSettings();
   const { notify } = useToast();
@@ -45,6 +45,13 @@ export default function RandomPage() {
   const handleLoadMore = useCallback(() => {
     fetchBatch(settings.randomPreloadCount);
   }, [fetchBatch, settings.randomPreloadCount]);
+
+  const handleFilterTag = useCallback(
+    (tag) => {
+      navigate(`/?q=${encodeURIComponent(tag)}`);
+    },
+    [navigate]
+  );
 
   const handleLike = useCallback(
     async (fileId) => {
@@ -114,8 +121,10 @@ export default function RandomPage() {
       onLike={handleLike}
       onDelete={handleDelete}
       onLoadMore={handleLoadMore}
+      onFilterTag={handleFilterTag}
       zoomLevel={settings.zoomLevel}
       isLoadingMore={isLoading}
+      shortcutsOpen={shortcutsOpen}
     />
   );
 }

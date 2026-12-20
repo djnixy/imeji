@@ -99,6 +99,25 @@ export function InfoIcon({ size = 17 }) {
   );
 }
 
+export function DownloadIcon({ size = 17 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" {...baseProps}>
+      <path d="M12 3v12" />
+      <path d="M7 10l5 5 5-5" />
+      <path d="M4 19h16" />
+    </svg>
+  );
+}
+
+export function CopyIcon({ size = 12 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" {...baseProps}>
+      <rect x="9" y="9" width="12" height="12" rx="2" />
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </svg>
+  );
+}
+
 export function TrashIcon({ size = 17 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" {...baseProps}>
@@ -148,6 +167,51 @@ export function ChevronRightIcon({ size = 20 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" {...baseProps}>
       <path d="M9 18l6-6-6-6" />
+    </svg>
+  );
+}
+
+export function DensityCompactIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <rect x="1" y="1" width="3.5" height="3.5" rx="0.5" />
+      <rect x="6.25" y="1" width="3.5" height="3.5" rx="0.5" />
+      <rect x="11.5" y="1" width="3.5" height="3.5" rx="0.5" />
+      <rect x="1" y="6.25" width="3.5" height="3.5" rx="0.5" />
+      <rect x="6.25" y="6.25" width="3.5" height="3.5" rx="0.5" />
+      <rect x="11.5" y="6.25" width="3.5" height="3.5" rx="0.5" />
+      <rect x="1" y="11.5" width="3.5" height="3.5" rx="0.5" />
+      <rect x="6.25" y="11.5" width="3.5" height="3.5" rx="0.5" />
+      <rect x="11.5" y="11.5" width="3.5" height="3.5" rx="0.5" />
+    </svg>
+  );
+}
+
+export function DensityDefaultIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <rect x="1" y="1" width="6" height="6" rx="0.75" />
+      <rect x="9" y="1" width="6" height="6" rx="0.75" />
+      <rect x="1" y="9" width="6" height="6" rx="0.75" />
+      <rect x="9" y="9" width="6" height="6" rx="0.75" />
+    </svg>
+  );
+}
+
+export function DensityLargeIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <rect x="1.5" y="1.5" width="13" height="5.5" rx="0.75" />
+      <rect x="1.5" y="9" width="13" height="5.5" rx="0.75" />
+    </svg>
+  );
+}
+
+export function KeyboardIcon({ size = 15 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" {...baseProps}>
+      <rect x="2" y="5" width="20" height="14" rx="2" />
+      <path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M10 13h.01M14 13h.01M18 13h.01M8 16h8" />
     </svg>
   );
 }

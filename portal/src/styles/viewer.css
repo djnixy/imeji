@@ -35,6 +35,7 @@
 }
 
 .viewer-media-wrap {
+  position: relative;
   width: 100%;
   height: 100%;
   display: flex;
@@ -61,13 +62,30 @@
   max-height: 100vh;
   object-fit: contain;
   will-change: transform;
-  transition: transform 220ms var(--ease);
+  transform-origin: center center;
+  transition: transform 200ms var(--ease), opacity 160ms var(--ease);
   pointer-events: none;
   -webkit-user-drag: none;
+  opacity: 0;
+}
+
+.viewer-image.is-loaded {
+  opacity: 1;
+}
+
+.viewer-image-thumb {
+  position: absolute;
+  max-width: 100vw;
+  max-height: 100vh;
+  object-fit: contain;
+  pointer-events: none;
+  -webkit-user-drag: none;
+  filter: blur(6px);
+  opacity: 0.85;
 }
 
 .viewer-media-wrap.is-dragging .viewer-image {
-  transition: none;
+  transition: opacity 160ms var(--ease);
 }
 
 .viewer-video {
@@ -145,6 +163,17 @@
   font-family: var(--font-mono);
   font-size: 12px;
   color: rgba(255, 255, 255, 0.65);
+  flex-shrink: 0;
+}
+
+.viewer-zoom-pill {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 0.1rem 0.45rem;
+  border-radius: var(--radius-sm);
+  background-color: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  color: rgba(255, 255, 255, 0.85);
   flex-shrink: 0;
 }
 
@@ -307,7 +336,7 @@
 .exif-row {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: 0.3rem;
   padding: 0.65rem 0;
   border-bottom: 1px solid rgba(255, 255, 255, 0.07);
 }
@@ -316,10 +345,39 @@
   border-bottom: none;
 }
 
+.exif-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
 .exif-key {
   font-family: var(--font-mono);
   font-size: 11px;
   color: rgba(255, 255, 255, 0.48);
+}
+
+.exif-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.1rem 0.35rem;
+  border-radius: 3px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.45);
+  opacity: 0;
+  transition: opacity 140ms var(--ease), color 140ms var(--ease), background-color 140ms var(--ease);
+}
+
+.exif-row:hover .exif-copy-btn,
+.exif-copy-btn:focus-visible {
+  opacity: 1;
+}
+
+.exif-copy-btn:hover {
+  color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.1);
 }
 
 .exif-val {
@@ -336,6 +394,9 @@
 }
 
 .exif-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
   padding: 0.2rem 0.5rem;
   border-radius: var(--radius-sm);
   background-color: rgba(255, 255, 255, 0.08);
@@ -349,7 +410,13 @@
 
 .exif-tag:hover {
   background-color: rgba(255, 255, 255, 0.16);
-  border-color: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.exif-hint {
+  margin: 0 0 0.5rem;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.4);
 }
 
 /* Fullscreen Status State (Random / RandomResult) */
@@ -382,7 +449,7 @@
   z-index: 1015;
 }
 
-/* Confirm Dialog */
+/* Confirm & Shortcuts Dialogs */
 .dialog-backdrop {
   position: fixed;
   inset: 0;
@@ -404,10 +471,27 @@
   color: var(--ink);
 }
 
+.dialog-box.shortcuts-box {
+  width: min(460px, 100%);
+  max-height: 85vh;
+  overflow-y: auto;
+}
+
+.dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 1rem;
+}
+
 .dialog-title {
   margin: 0 0 0.4rem;
   font-size: 15px;
   font-weight: 600;
+}
+
+.dialog-head .dialog-title {
+  margin: 0;
 }
 
 .dialog-message {
@@ -420,6 +504,43 @@
   display: flex;
   justify-content: flex-end;
   gap: 0.5rem;
+}
+
+.shortcuts-section + .shortcuts-section {
+  margin-top: 1.15rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.shortcuts-heading {
+  margin: 0 0 0.6rem;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-muted);
+}
+
+.shortcuts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.shortcut-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-shrink: 0;
 }
 
 /* Toast Notifications */
@@ -472,5 +593,9 @@
 
   .viewer-filename {
     display: none;
+  }
+
+  .exif-copy-btn {
+    opacity: 1;
   }
 }
