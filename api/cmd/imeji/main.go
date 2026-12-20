@@ -53,10 +53,10 @@ func main() {
 		os.Exit(1)
 	}
 
-	sc := scanner.New(cfg, database, thumbGen)
-
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	sc := scanner.New(ctx, cfg, database, thumbGen)
 
 	// Optional one-shot CLI mode
 	if *scanOnce {

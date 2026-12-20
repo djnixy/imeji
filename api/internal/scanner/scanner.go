@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"imeji/internal/config"
+	"imeji/internal/db"
 	"imeji/internal/media"
 	"imeji/internal/thumbnails"
 )
@@ -55,6 +56,7 @@ type processedRecord struct {
 	height      *int
 	exif        *string
 	groupTag    *string
+	subgroup    *string
 	isUpdate    bool
 	cacheVideo  bool
 }
@@ -67,23 +69,91 @@ type Status struct {
 
 // Scanner handles bulk directory scanning, single-file upserts/deletes, and thumbnail precomputation.
 type Scanner struct {
-	cfg    *config.Config
-	db     *sql.DB
-	thumbs *thumbnails.Generator
-	scanMu sync.Mutex
+	bgCtx   context.Context
+	cfg     *config.Config
+	db      *sql.DB
+	thumbs  *thumbnails.Generator
+	scanMu  sync.Mutex
+	running atomic.Bool
 }
 
-func New(cfg *config.Config, database *sql.DB, thumbs *thumbnails.Generator) *Scanner {
+func New(bgCtx context.Context, cfg *config.Config, database *sql.DB, thumbs *thumbnails.Generator) *Scanner {
+	if bgCtx == nil {
+		bgCtx = context.Background()
+	}
 	return &Scanner{
+		bgCtx:  bgCtx,
 		cfg:    cfg,
 		db:     database,
 		thumbs: thumbs,
 	}
 }
 
+// IsRunning reports whether a library scan or cache reset is currently active.
+func (s *Scanner) IsRunning() bool {
+	return s.running.Load()
+}
+
+// StartAsync launches a non-blocking background scan. Returns false if a scan is already running.
+func (s *Scanner) StartAsync(limit int) bool {
+	if !s.running.CompareAndSwap(false, true) {
+		return false
+	}
+	s.updateScanStatus(0, 0)
+	go func() {
+		defer s.running.Store(false)
+		if err := s.scanInternal(s.bgCtx, limit); err != nil && s.bgCtx.Err() == nil {
+			slog.Error("background scan failed", "err", err)
+		}
+	}()
+	return true
+}
+
+// StartCacheCleanupAsync resets the database and runs a fresh background scan without blocking HTTP callers.
+func (s *Scanner) StartCacheCleanupAsync(limit int) bool {
+	if !s.running.CompareAndSwap(false, true) {
+		return false
+	}
+	_ = os.Remove(s.cfg.InitialScanFlagPath)
+	s.updateScanStatus(0, 0)
+
+	go func() {
+		defer s.running.Store(false)
+
+		s.scanMu.Lock()
+		slog.Info("resetting database for cache cleanup")
+		err := db.ResetData(s.db)
+		s.scanMu.Unlock()
+
+		if err != nil {
+			slog.Error("cache cleanup db reset failed", "err", err)
+			return
+		}
+
+		if err := s.scanInternal(s.bgCtx, limit); err != nil {
+			if s.bgCtx.Err() == nil {
+				slog.Error("cache cleanup rescan failed", "err", err)
+			}
+			return
+		}
+
+		if err := os.WriteFile(s.cfg.InitialScanFlagPath, []byte("done"), 0o644); err != nil {
+			slog.Warn("failed to recreate initial scan flag", "err", err)
+		}
+		slog.Info("cache cleanup and re-scan completed")
+	}()
+	return true
+}
+
 // Scan discovers new/modified files, extracts metadata concurrently, commits in batches,
 // and (when limit <= 0) removes database rows for files that no longer exist on disk.
 func (s *Scanner) Scan(ctx context.Context, limit int) error {
+	s.running.Store(true)
+	defer s.running.Store(false)
+	return s.scanInternal(ctx, limit)
+}
+
+func (s *Scanner) scanInternal(ctx context.Context, limit int) error {
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
 
@@ -120,6 +190,8 @@ func (s *Scanner) Scan(ctx context.Context, limit int) error {
 			return fmt.Errorf("process files: %w", err)
 		}
 		slog.Info("metadata commit complete", "added", added, "updated", updated)
+	} else {
+		s.updateScanStatus(0, 0)
 	}
 
 	// Deletion phase only runs on unlimited full scans to avoid losing records on partial scans.
@@ -379,6 +451,8 @@ func (s *Scanner) processFiles(
 		total     = len(files)
 	)
 
+	s.updateScanStatus(0, total)
+
 	for rec := range results {
 		processed++
 		if rec.isUpdate {
@@ -456,6 +530,7 @@ func (s *Scanner) buildRecord(
 		meta = media.ExtractMetadata(ctx, df.path, df.ftype)
 	}
 
+	groupTag, subgroup := s.extractGroupAndSubgroup(df.path)
 	_, isUpdate := dbMedia[df.path]
 	return processedRecord{
 		path:        df.path,
@@ -467,23 +542,29 @@ func (s *Scanner) buildRecord(
 		width:       meta.Width,
 		height:      meta.Height,
 		exif:        meta.ExifJSON,
-		groupTag:    s.extractGroupTag(df.path),
+		groupTag:    groupTag,
+		subgroup:    subgroup,
 		isUpdate:    isUpdate,
 		cacheVideo:  cacheVideo,
 	}
 }
 
-func (s *Scanner) extractGroupTag(fullPath string) *string {
+func (s *Scanner) extractGroupAndSubgroup(fullPath string) (*string, *string) {
 	rel, err := filepath.Rel(s.cfg.GalleryPath, fullPath)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	parts := strings.Split(rel, string(os.PathSeparator))
+	var groupTag, subgroup *string
 	if len(parts) > 1 && parts[0] != "" && parts[0] != "." {
-		tag := parts[0]
-		return &tag
+		g := parts[0]
+		groupTag = &g
 	}
-	return nil
+	if len(parts) > 2 && parts[1] != "" && parts[1] != "." {
+		sub := parts[1]
+		subgroup = &sub
+	}
+	return groupTag, subgroup
 }
 
 func (s *Scanner) flushInserts(records []processedRecord) error {
@@ -492,8 +573,8 @@ func (s *Scanner) flushInserts(records []processedRecord) error {
 		return err
 	}
 	stmt, err := tx.Prepare(`
-		INSERT INTO media (path, filename, type, size, mtime, user_comment, width, height, exif, group_tag)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO media (path, filename, type, size, mtime, user_comment, width, height, exif, group_tag, subgroup)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`)
 	if err != nil {
 		_ = tx.Rollback()
@@ -504,7 +585,7 @@ func (s *Scanner) flushInserts(records []processedRecord) error {
 	for _, r := range records {
 		if _, err := stmt.Exec(
 			r.path, r.filename, r.ftype, r.size, r.mtime,
-			r.userComment, r.width, r.height, r.exif, r.groupTag,
+			r.userComment, r.width, r.height, r.exif, r.groupTag, r.subgroup,
 		); err != nil {
 			_ = tx.Rollback()
 			return err
@@ -520,7 +601,7 @@ func (s *Scanner) flushUpdates(records []processedRecord) error {
 	}
 	stmt, err := tx.Prepare(`
 		UPDATE media
-		SET size=?, mtime=?, user_comment=?, width=?, height=?, exif=?, group_tag=?
+		SET size=?, mtime=?, user_comment=?, width=?, height=?, exif=?, group_tag=?, subgroup=?
 		WHERE path=?
 	`)
 	if err != nil {
@@ -531,7 +612,7 @@ func (s *Scanner) flushUpdates(records []processedRecord) error {
 
 	for _, r := range records {
 		if _, err := stmt.Exec(
-			r.size, r.mtime, r.userComment, r.width, r.height, r.exif, r.groupTag, r.path,
+			r.size, r.mtime, r.userComment, r.width, r.height, r.exif, r.groupTag, r.subgroup, r.path,
 		); err != nil {
 			_ = tx.Rollback()
 			return err
@@ -623,7 +704,7 @@ func (s *Scanner) ProcessSingleFile(ctx context.Context, path string) error {
 	}
 
 	meta := media.ExtractMetadata(ctx, path, ftype)
-	groupTag := s.extractGroupTag(path)
+	groupTag, subgroup := s.extractGroupAndSubgroup(path)
 	mtime := float64(info.ModTime().Unix())
 
 	var existingID int64
@@ -631,8 +712,8 @@ func (s *Scanner) ProcessSingleFile(ctx context.Context, path string) error {
 	switch err {
 	case nil:
 		_, err = s.db.Exec(
-			`UPDATE media SET size=?, mtime=?, user_comment=?, width=?, height=?, exif=?, group_tag=? WHERE path=?`,
-			info.Size(), mtime, meta.UserComment, meta.Width, meta.Height, meta.ExifJSON, groupTag, path,
+			`UPDATE media SET size=?, mtime=?, user_comment=?, width=?, height=?, exif=?, group_tag=?, subgroup=? WHERE path=?`,
+			info.Size(), mtime, meta.UserComment, meta.Width, meta.Height, meta.ExifJSON, groupTag, subgroup, path,
 		)
 		if err == nil {
 			slog.Info("updated media record", "path", path)
@@ -640,10 +721,10 @@ func (s *Scanner) ProcessSingleFile(ctx context.Context, path string) error {
 		return err
 	case sql.ErrNoRows:
 		_, err = s.db.Exec(
-			`INSERT INTO media (path, filename, type, size, mtime, user_comment, width, height, exif, group_tag)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO media (path, filename, type, size, mtime, user_comment, width, height, exif, group_tag, subgroup)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			path, filepath.Base(path), ftype, info.Size(), mtime,
-			meta.UserComment, meta.Width, meta.Height, meta.ExifJSON, groupTag,
+			meta.UserComment, meta.Width, meta.Height, meta.ExifJSON, groupTag, subgroup,
 		)
 		if err == nil {
 			slog.Info("inserted new media record", "path", path)
