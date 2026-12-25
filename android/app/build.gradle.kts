@@ -17,7 +17,11 @@ android {
         } else {
             project.property("app.versionCode").toString().toInt()
         }
-        versionName = project.property("app.versionName").toString()
+        versionName = if (project.hasProperty("versionName")) {
+            project.property("versionName").toString()
+        } else {
+            project.property("app.versionName").toString()
+        }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true

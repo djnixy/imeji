@@ -11,6 +11,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -20,6 +24,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-java@v5
         with:
@@ -27,47 +33,39 @@ jobs:
           distribution: 'temurin'
           cache: 'gradle'
 
-      - name: Bump Version
-        id: bump_version
+      - name: Compute Version
+        id: version
         run: |
-          # Read current version and sanitize it immediately
-          CURRENT_VERSION=$(grep "app.versionName" gradle.properties | cut -d'=' -f2 | tr -d '\r\n')
+          # Derive version from the latest stable v* tag (ignore prereleases), falling back to gradle.properties
+          LATEST_TAG=$(git tag --list 'v[0-9]*' --sort=-v:refname | grep -v '-' | head -n 1 | sed 's/^v//' || true)
+          if [ -n "$LATEST_TAG" ]; then
+            CURRENT_VERSION="$LATEST_TAG"
+          else
+            CURRENT_VERSION=$(grep "app.versionName" gradle.properties | cut -d'=' -f2 | tr -d '\r\n')
+          fi
           echo "Current version: $CURRENT_VERSION"
 
-          # Increment patch version (supports X.Y and X.Y.Z)
+          # Increment version (supports X.Y and X.Y.Z)
           if [[ $CURRENT_VERSION =~ ^([0-9]+)\.([0-9]+)$ ]]; then
-              NEW_VERSION="${BASH_REMATCH[1]}.$((BASH_REMATCH[2] + 1))"
+            NEXT_VERSION="${BASH_REMATCH[1]}.$((BASH_REMATCH[2] + 1))"
           elif [[ $CURRENT_VERSION =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-              NEW_VERSION="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))"
+            NEXT_VERSION="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))"
           else
-              NEW_VERSION="$CURRENT_VERSION.1"
+            NEXT_VERSION="$CURRENT_VERSION.1"
           fi
-          
-          # Update gradle.properties
-          sed -i "s/app.versionName=.*/app.versionName=$NEW_VERSION/" gradle.properties
-          
+
           if [ "${GITHUB_REF_NAME}" != "main" ]; then
-            VERSION_STRING="${NEW_VERSION}-dev.${GITHUB_RUN_NUMBER}"
+            VERSION_STRING="${NEXT_VERSION}-dev.${GITHUB_RUN_NUMBER}"
+            APK_DIR="android/app/build/outputs/apk/dev/release"
           else
-            VERSION_STRING="${NEW_VERSION}"
+            VERSION_STRING="${NEXT_VERSION}"
+            APK_DIR="android/app/build/outputs/apk/prod/release"
           fi
 
-          # Ensure no newlines or carriage returns are in the version or tag strings
-          CLEAN_VERSION=$(echo "$VERSION_STRING" | tr -d '\r\n')
-          CLEAN_TAG=$(echo "$NEW_VERSION" | tr -d '\r\n')
-          
-          echo "version=$CLEAN_VERSION" >> $GITHUB_OUTPUT
-          echo "tag_version=$CLEAN_TAG" >> $GITHUB_OUTPUT
-          echo "New version: $CLEAN_VERSION"
-
-      - name: Commit and Push Version Bump
-        if: github.ref == 'refs/heads/main'
-        run: |
-          git config --global user.name "github-actions[bot]"
-          git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          git add gradle.properties
-          git commit -m "chore: bump version to v${{ steps.bump_version.outputs.version }} [skip ci]"
-          git push
+          CLEAN_VERSION=$(printf '%s' "$VERSION_STRING" | tr -d '\r\n')
+          echo "version=$CLEAN_VERSION" >> "$GITHUB_OUTPUT"
+          echo "apk_dir=$APK_DIR" >> "$GITHUB_OUTPUT"
+          echo "Next version: $CLEAN_VERSION"
 
       - run: chmod +x gradlew
 
@@ -80,7 +78,7 @@ jobs:
             printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > "$KEYSTORE_FILE"
             echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
           else
-            echo "::warning::KEYSTORE_BASE64 secret is not set; APK will use an ephemeral debug keystore and Obtainium in-place updates will fail with signature mismatch."
+            echo "::warning::KEYSTORE_BASE64 secret is not set; release APK will be unsigned and Obtainium will not install it."
           fi
 
       - name: Build APK
@@ -90,58 +88,24 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ "${GITHUB_REF_NAME}" != "main" ]; then
-            ./gradlew :app:assembleDevDebug -PversionCode=${{ github.run_number }}
+            ./gradlew :app:assembleDevRelease -PversionCode=${{ github.run_number }} -PversionName=${{ steps.version.outputs.version }}
           else
-            ./gradlew :app:assembleProdDebug -PversionCode=${{ github.run_number }}
+            ./gradlew :app:assembleProdRelease -PversionCode=${{ github.run_number }} -PversionName=${{ steps.version.outputs.version }}
           fi
 
-      - name: Rename APK if dev branch
-        id: rename_apk
+      - name: Print APK list
         run: |
-          if [ "${GITHUB_REF_NAME}" != "main" ]; then
-            APK_PATH=$(ls app/build/outputs/apk/dev/debug/*.apk | head -n 1)
-            DIR="app/build/outputs/apk/dev/debug"
-            UPLOAD_DIR="android/app/build/outputs/apk/dev/debug"
-          else
-            APK_PATH=$(ls app/build/outputs/apk/prod/debug/*.apk | head -n 1)
-            DIR="app/build/outputs/apk/prod/debug"
-            UPLOAD_DIR="android/app/build/outputs/apk/prod/debug"
-          fi
-          
-          APK_NAME=$(basename "$APK_PATH")
-          echo "Original APK: $APK_NAME"
-
-          if [ "${GITHUB_REF_NAME}" != "main" ]; then
-            NEW_APK_NAME="dev-$APK_NAME"
-            mv "$APK_PATH" "$DIR/$NEW_APK_NAME"
-            echo "Renamed APK: $NEW_APK_NAME"
-          else
-            echo "APK name unchanged"
-          fi
-          echo "apk_dir=$UPLOAD_DIR" >> $GITHUB_OUTPUT
+          ls -R app/build/outputs/apk/
 
       - name: Upload APK to GitHub Release
         id: create_release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: v${{ steps.bump_version.outputs.version }}
-          name: Release v${{ steps.bump_version.outputs.version }}
-          files: ${{ steps.rename_apk.outputs.apk_dir }}/*.apk
+          tag_name: v${{ steps.version.outputs.version }}
+          name: Release v${{ steps.version.outputs.version }}
+          files: ${{ steps.version.outputs.apk_dir }}/*.apk
           prerelease: ${{ github.ref_name != 'main' }}
           make_latest: ${{ github.ref_name == 'main' && 'true' || 'false' }}
+          fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Print APK name
-        run: |
-          ls -R app/build/outputs/apk/
-
-      - name: Send Release URL to Telegram
-        run: |
-          RELEASE_URL="${{ steps.create_release.outputs.url }}"
-          VERSION="${{ steps.bump_version.outputs.version }}"
-          echo "Sending Release URL: $RELEASE_URL"
-
-          curl -X POST "https://api.telegram.org/bot${{ secrets.TELEGRAM_BOT_TOKEN }}/sendMessage" \
-            -d chat_id="${{ secrets.TELEGRAM_CHAT_ID }}" \
-            -d text="New APK release available: v$VERSION ($RELEASE_URL)"
